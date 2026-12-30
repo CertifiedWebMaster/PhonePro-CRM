@@ -22,6 +22,7 @@ import {
   Delete,
   Phone,
   Wifi,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../lib/auth';
@@ -63,6 +64,7 @@ import {
 import { PageHeader } from '../components/PageHeader';
 import { LiveDock, type DialPhase } from '../components/LiveDock';
 import { CallScript } from '../components/CallScript';
+import { SpreadsheetImportModal } from '../components/SpreadsheetImportModal';
 import { DispositionPanel } from '../components/DispositionPanel';
 import { TalkingPoints } from '../components/TalkingPoints';
 import { MiniMap } from '../components/MiniMap';
@@ -134,6 +136,9 @@ export function Dialer() {
   const [quickDialPhone, setQuickDialPhone] = useState('');
   const [quickDialName, setQuickDialName] = useState('');
   const [quickDialBusy, setQuickDialBusy] = useState(false);
+
+  // Excel / CSV Calling List Importer
+  const [importOpen, setImportOpen] = useState(false);
 
   const [callerIds, setCallerIds] = useState<string[]>(['+1 (813) 555-0194']);
   const [callerId, setCallerId] = useState('+1 (813) 555-0194');
@@ -1051,14 +1056,24 @@ export function Dialer() {
               </button>
             )}
             {!isDialing && (
-              <button
-                type="button"
-                onClick={() => setQuickDialOpen((v) => !v)}
-                className={`btn-secondary text-xs ${quickDialOpen ? '!border-[#8BF000] !text-[#8BF000]' : ''}`}
-              >
-                <Hash size={14} />
-                Quick Dial
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="btn-secondary text-xs"
+                >
+                  <FileSpreadsheet size={14} className="text-[#8BF000]" />
+                  Import Sheet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickDialOpen((v) => !v)}
+                  className={`btn-secondary text-xs ${quickDialOpen ? '!border-[#8BF000] !text-[#8BF000]' : ''}`}
+                >
+                  <Hash size={14} />
+                  Quick Dial
+                </button>
+              </>
             )}
             {!isDialing ? (
               <button
@@ -1382,9 +1397,14 @@ export function Dialer() {
                   {seedingSample ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
                   Load sample list
                 </button>
-                <Link to="/lists" className="btn-secondary text-xs !py-1.5">
-                  Upload CSV
-                </Link>
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="btn-secondary text-xs !py-1.5"
+                >
+                  <FileSpreadsheet size={13} className="text-[#8BF000]" />
+                  Import Excel / CSV
+                </button>
               </div>
             )}
           </div>
@@ -1490,6 +1510,14 @@ export function Dialer() {
                     Requeue ({unansweredCount})
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="btn-secondary !py-1.5 !px-3 text-xs"
+                >
+                  <FileSpreadsheet size={13} className="text-[#8BF000]" />
+                  Import Excel / CSV
+                </button>
                 {activeList && (
                   <button
                     type="button"
@@ -1813,6 +1841,20 @@ export function Dialer() {
           )}
         </div>
       </div>
+
+      <SpreadsheetImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        existingLists={lists}
+        onImported={(result) => {
+          if (result.createdList) {
+            setLists((prev) => [result.createdList!, ...prev]);
+          }
+          handleSelectList(result.listId);
+          setQueueTab('up_next');
+          void Promise.all([loadWorkspaceData(result.listId), loadQueue(result.listId)]);
+        }}
+      />
     </div>
   );
 }

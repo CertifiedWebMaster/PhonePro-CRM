@@ -243,6 +243,7 @@ export interface NewContactInput {
   lat?: number | null;
   lng?: number | null;
   property?: PropertyDetails;
+  notes?: string;
 }
 
 export async function createDialListWithContacts(
@@ -260,6 +261,7 @@ export async function createDialListWithContacts(
       lat: typeof c.lat === 'number' ? c.lat : null,
       lng: typeof c.lng === 'number' ? c.lng : null,
       property: sanitizePropertyDetails(c.property),
+      notes: clampStr(c.notes || '', 3000),
     }))
     .filter((c) => c.phone.length >= 3)
     .slice(0, 500);
@@ -303,7 +305,7 @@ export async function createDialListWithContacts(
           ...(c.property ? { property: c.property } : {}),
           status: 'pending',
           outcome: '',
-          notes: '',
+          notes: c.notes,
           callbackAt: '',
           appointmentAt: '',
           attempts: 0,
@@ -540,6 +542,69 @@ export async function addContactToList(
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function appendContactsToList(
+  listId: string,
+  user: UserProfile,
+  contacts: NewContactInput[]
+): Promise<number> {
+  const validContacts = contacts
+    .map((c) => ({
+      name: clampStr(c.name || 'Homeowner', 160),
+      phone: clampStr(c.phone, 40),
+      email: clampStr(c.email || '', 200),
+      address: clampStr(c.address || '', 300),
+      notes: clampStr(c.notes || '', 3000),
+      lat: typeof c.lat === 'number' ? c.lat : null,
+      lng: typeof c.lng === 'number' ? c.lng : null,
+      property: sanitizePropertyDetails(c.property),
+    }))
+    .filter((c) => c.phone.length >= 3)
+    .slice(0, 500);
+
+  if (validContacts.length === 0) {
+    throw new Error('No valid phone numbers found to append.');
+  }
+
+  const path = `lists/${listId}/contacts`;
+  try {
+    for (let i = 0; i < validContacts.length; i += 200) {
+      const chunk = validContacts.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const c of chunk) {
+        const contactId = makeId('cnt');
+        batch.set(doc(db, 'lists', listId, 'contacts', contactId), {
+          listId,
+          name: c.name,
+          phone: c.phone,
+          email: c.email,
+          address: c.address,
+          ...(c.lat !== null && c.lng !== null ? { lat: c.lat, lng: c.lng } : {}),
+          ...(c.property ? { property: c.property } : {}),
+          status: 'pending',
+          outcome: '',
+          notes: c.notes,
+          callbackAt: '',
+          appointmentAt: '',
+          attempts: 0,
+          claimedBy: '',
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch.update(doc(db, 'lists', listId), {
+        totalCount: increment(chunk.length),
+        pendingCount: increment(chunk.length),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    }
+    return validContacts.length;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }

@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Play, RotateCcw, Search, PhoneCall, UserPlus, Plus, X, Loader2 } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Play,
+  RotateCcw,
+  Search,
+  PhoneCall,
+  UserPlus,
+  Plus,
+  X,
+  Loader2,
+  FileSpreadsheet,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../lib/auth';
 import {
@@ -12,6 +23,7 @@ import {
 import type { Contact, ContactStatus, DialList } from '../types';
 import { PageHeader } from '../components/PageHeader';
 import { ContactStatusText, OutcomeText, ProgressBar } from '../components/StatusLabels';
+import { SpreadsheetImportModal } from '../components/SpreadsheetImportModal';
 
 const TABS: Array<{ key: ContactStatus | ''; label: string }> = [
   { key: '', label: 'All' },
@@ -23,6 +35,7 @@ const TABS: Array<{ key: ContactStatus | ''; label: string }> = [
 
 export function ListDetail() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const { profile } = useAuth();
   const [list, setList] = useState<DialList | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -31,6 +44,7 @@ export function ListDetail() {
   const [loading, setLoading] = useState(true);
   const [requeueing, setRequeueing] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [addName, setAddName] = useState('');
   const [addPhone, setAddPhone] = useState('');
   const [addEmail, setAddEmail] = useState('');
@@ -130,6 +144,14 @@ export function ListDetail() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="btn-secondary text-xs"
+            >
+              <FileSpreadsheet size={14} className="text-[#8BF000]" />
+              Import Excel / CSV
+            </button>
             <button
               type="button"
               onClick={() => setAddOpen((v) => !v)}
@@ -310,6 +332,20 @@ export function ListDetail() {
           </div>
         )}
       </section>
+
+      <SpreadsheetImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        existingLists={list ? [list] : []}
+        defaultTargetListId={id}
+        onImported={(result) => {
+          if (result.openDialer) {
+            navigate(`/dialer?listId=${encodeURIComponent(result.listId)}`);
+          } else {
+            void load();
+          }
+        }}
+      />
     </div>
   );
 }

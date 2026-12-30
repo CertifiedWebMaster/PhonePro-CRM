@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import Papa from 'papaparse';
 import {
   Upload,
@@ -7,10 +7,10 @@ import {
   Trash2,
   Users,
   Plus,
-  Loader2,
   ArrowRight,
   Download,
   Play,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../lib/auth';
@@ -22,64 +22,35 @@ import {
   fetchTeamUsers,
   requeueUnansweredContacts,
   SAMPLE_FLORIDA_CONTACTS,
-  type NewContactInput,
 } from '../lib/db';
+import {
+  SPREADSHEET_ACCEPT,
+  downloadCallingListTemplate,
+  exportContactsToExcel,
+} from '../lib/spreadsheetImport';
 import { fmtDate, type DialList, type UserProfile } from '../types';
 import { PageHeader } from '../components/PageHeader';
 import { ProgressBar } from '../components/StatusLabels';
 import { AssignModal } from '../components/AssignModal';
-
-function pickField(row: Record<string, unknown>, candidates: string[]): string {
-  const keys = Object.keys(row);
-  for (const cand of candidates) {
-    const found = keys.find((k) => k.toLowerCase().replace(/[^a-z0-9]/g, '') === cand);
-    if (found && row[found] != null && String(row[found]).trim()) {
-      return String(row[found]).trim();
-    }
-  }
-  return '';
-}
-
-function parseCsvRows(rows: Array<Record<string, unknown>>): NewContactInput[] {
-  return rows
-    .map((r) => {
-      const first = pickField(r, ['firstname', 'first', 'fname']);
-      const last = pickField(r, ['lastname', 'last', 'lname']);
-      const fullName =
-        pickField(r, ['name', 'fullname', 'homeowner', 'owner', 'contact']) ||
-        [first, last].filter(Boolean).join(' ');
-      const phone = pickField(r, [
-        'phone',
-        'phonenumber',
-        'mobile',
-        'cell',
-        'telephone',
-        'tel',
-        'primaryphone',
-      ]);
-      const email = pickField(r, ['email', 'emailaddress', 'mail']);
-      const street = pickField(r, ['address', 'propertyaddress', 'street', 'streetaddress']);
-      const city = pickField(r, ['city']);
-      const state = pickField(r, ['state', 'st']);
-      const zip = pickField(r, ['zip', 'zipcode', 'postal', 'postalcode']);
-      const address = [street, city, [state, zip].filter(Boolean).join(' ')]
-        .filter(Boolean)
-        .join(', ');
-      return { name: fullName || 'Homeowner', phone, email, address };
-    })
-    .filter((c) => c.phone.length >= 3);
-}
+import {
+  SpreadsheetImportModal,
+  type SpreadsheetImportResult,
+} from '../components/SpreadsheetImportModal';
 
 export function Lists() {
   const { profile } = useAuth();
+  const navigate = useNavigate();
   const [lists, setLists] = useState<DialList[]>([]);
   const [teamUsers, setTeamUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
-  const [listName, setListName] = useState('');
   const [assignTarget, setAssignTarget] = useState<DialList | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [importInitialFile, setImportInitialFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const quickFileRef = useRef<HTMLInputElement | null>(null);
 
   const isAdmin = profile?.role === 'admin';
 
@@ -104,38 +75,20 @@ export function Lists() {
     void load();
   }, [load]);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !profile) return;
+  const openImportWithFile = (file: File | null) => {
+    setImportInitialFile(file);
+    setImportOpen(true);
+  };
 
-    setUploading(true);
-    Papa.parse<Record<string, unknown>>(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: async (results) => {
-        try {
-          const parsed = parseCsvRows(results.data);
-          if (parsed.length === 0) {
-            toast.error('No rows with a valid Phone column were found in this CSV.');
-            return;
-          }
-          const title = listName.trim() || file.name.replace(/\.csv$/i, '');
-          const created = await createDialListWithContacts(profile, title, file.name, parsed);
-          setLists((prev) => [created, ...prev]);
-          setListName('');
-          toast.success(`Imported ${created.totalCount} contacts into "${created.name}".`);
-        } catch (err) {
-          toast.error(err instanceof Error ? err.message : 'Failed to import CSV.');
-        } finally {
-          setUploading(false);
-        }
-      },
-      error: (err) => {
-        toast.error(err.message || 'Could not parse CSV file.');
-        setUploading(false);
-      },
-    });
+  const handleImported = async (result: SpreadsheetImportResult) => {
+    if (result.createdList) {
+      setLists((prev) => [result.createdList!, ...prev]);
+    } else {
+      await load();
+    }
+    if (result.openDialer) {
+      navigate(`/dialer?listId=${encodeURIComponent(result.listId)}`);
+    }
   };
 
   const handleSample = async () => {
@@ -196,7 +149,16 @@ export function Lists() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to export list.');
+      toast.error(err instanceof Error ? err.message : 'Unable to export CSV.');
+    }
+  };
+
+  const handleExportExcel = async (list: DialList) => {
+    try {
+      const contacts = await fetchListContacts(list.id);
+      exportContactsToExcel(list.name, contacts);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to export Excel workbook.');
     }
   };
 
@@ -217,56 +179,102 @@ export function Lists() {
     <div className="space-y-6">
       <PageHeader
         title="Dialing Lists"
-        subtitle="Upload CSV contact lists, track queue completion, and assign lists to reps."
+        subtitle="Upload Excel (.xlsx, .xls) or CSV contact sheets, map columns, remove duplicates, and load straight into the Power Dialer."
         actions={
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={handleSample}
-            className="btn-secondary text-xs"
-          >
-            <Plus size={14} />
-            Load sample list
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={handleSample}
+              className="btn-secondary text-xs"
+            >
+              <Plus size={14} />
+              Load sample list
+            </button>
+            <button
+              type="button"
+              onClick={() => openImportWithFile(null)}
+              className="btn-primary text-xs"
+            >
+              <FileSpreadsheet size={14} />
+              Import Excel / CSV
+            </button>
+          </div>
         }
       />
 
-      {/* CSV Upload Bar */}
-      <section className="surface-panel p-5 flex flex-wrap items-end gap-4">
-        <div className="flex-1 min-w-[220px] space-y-1.5">
-          <label className="field-label" htmlFor="new-list-name">
-            List name (optional — defaults to CSV filename)
-          </label>
-          <input
-            id="new-list-name"
-            type="text"
-            className="field-input"
-            placeholder="e.g. Clearwater Hail Zone — North"
-            value={listName}
-            onChange={(e) => setListName(e.target.value)}
-          />
+      {/* Hidden quick picker for dropzone */}
+      <input
+        ref={quickFileRef}
+        type="file"
+        accept={SPREADSHEET_ACCEPT}
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) openImportWithFile(file);
+        }}
+      />
+
+      {/* Excel / CSV Dropzone Bar */}
+      <section
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          const file = e.dataTransfer.files?.[0];
+          if (file) openImportWithFile(file);
+        }}
+        className={`surface-panel p-5 border-2 border-dashed transition-colors ${
+          dragging ? '!border-[#8BF000] !bg-[#8BF000]/10' : 'border-[var(--border-strong)]'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="h-11 w-11 rounded-xl bg-[#8BF000]/15 border border-[#8BF000]/35 flex items-center justify-center shrink-0">
+              <Upload size={19} className="text-[#8BF000]" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-display text-sm sm:text-base font-bold text-[var(--text-primary)]">
+                Drop an Excel or CSV sheet to create a calling list
+              </div>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                Supports .xlsx, .xls, .xlsm, .ods, .csv, and .tsv · Multi-sheet picker, column mapping, duplicate cleanup &amp; instant Dialer loading.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => downloadCallingListTemplate('xlsx')}
+              className="btn-secondary !py-1.5 !px-3 text-xs"
+            >
+              <Download size={13} />
+              Template .xlsx
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadCallingListTemplate('csv')}
+              className="btn-secondary !py-1.5 !px-3 text-xs"
+            >
+              <Download size={13} />
+              Template .csv
+            </button>
+            <button
+              type="button"
+              onClick={() => quickFileRef.current?.click()}
+              className="btn-primary text-xs"
+            >
+              <FileSpreadsheet size={14} />
+              Choose File
+            </button>
+          </div>
         </div>
-        <div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".csv,text/csv"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => fileRef.current?.click()}
-            className="btn-primary"
-          >
-            {uploading ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
-            Upload CSV
-          </button>
-        </div>
-        <p className="w-full text-xs text-[var(--text-secondary)]">
-          Auto-detects Name (or First/Last), Phone, Email, Address, City, State, and Zip columns.
-        </p>
       </section>
 
       {/* Lists Table */}
@@ -279,23 +287,25 @@ export function Lists() {
           </div>
         ) : lists.length === 0 ? (
           <div className="p-10 text-center space-y-3">
-            <h3 className="font-display text-lg font-bold text-[var(--text-primary)]">No dialing lists yet</h3>
+            <h3 className="font-display text-lg font-bold text-[var(--text-primary)]">
+              No dialing lists yet
+            </h3>
             <p className="text-sm text-[var(--text-secondary)] max-w-md mx-auto">
-              Upload any homeowner CSV or load our sample Renova Restoration &amp; Roofing list to start
-              dialing immediately.
+              Upload any Excel workbook or homeowner CSV sheet — or load our sample Renova
+              Restoration &amp; Roofing list — to start dialing immediately.
             </p>
-            <div className="pt-2 flex items-center justify-center gap-3">
-              <button type="button" onClick={handleSample} className="btn-primary text-xs">
-                <Plus size={14} />
-                Load sample list
-              </button>
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => fileRef.current?.click()}
-                className="btn-secondary text-xs"
+                onClick={() => openImportWithFile(null)}
+                className="btn-primary text-xs"
               >
-                <Upload size={14} />
-                Upload CSV
+                <FileSpreadsheet size={14} />
+                Import Excel / CSV
+              </button>
+              <button type="button" onClick={handleSample} className="btn-secondary text-xs">
+                <Plus size={14} />
+                Load sample list
               </button>
             </div>
           </div>
@@ -326,6 +336,7 @@ export function Lists() {
                       <div className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
                         {l.totalCount} contacts · {l.assignedTo.length} rep
                         {l.assignedTo.length === 1 ? '' : 's'} · {fmtDate(l.createdAt)}
+                        {l.fileName ? ` · ${l.fileName}` : ''}
                       </div>
                     </td>
                     <td className="py-3.5 px-4 w-52">
@@ -371,6 +382,14 @@ export function Lists() {
                         )}
                         <button
                           type="button"
+                          onClick={() => void handleExportExcel(l)}
+                          className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[#8BF000] hover:bg-[var(--bg-elevated)]"
+                          title="Download Excel (.xlsx)"
+                        >
+                          <FileSpreadsheet size={15} />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => void handleExportCsv(l)}
                           className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
                           title="Download CSV"
@@ -403,6 +422,17 @@ export function Lists() {
         onSaved={(id, assignedTo) =>
           setLists((prev) => prev.map((l) => (l.id === id ? { ...l, assignedTo } : l)))
         }
+      />
+
+      <SpreadsheetImportModal
+        open={importOpen}
+        onClose={() => {
+          setImportOpen(false);
+          setImportInitialFile(null);
+        }}
+        existingLists={lists}
+        initialFile={importInitialFile}
+        onImported={(result) => void handleImported(result)}
       />
     </div>
   );
