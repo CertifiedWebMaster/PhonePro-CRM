@@ -134,18 +134,18 @@ export function Settings() {
   return (
     <div className="space-y-6 max-w-5xl">
       <PageHeader
-        title="All-Trades Settings & Compliance"
+        title="Trade Setup & Compliance"
         subtitle="Switch your business trade module, configure company branding, caller IDs, compliance guardrails, and AI voice coaching."
       />
 
-      {/* All-Trades Business Module Switcher */}
+      {/* Core Trades Business Module Switcher */}
       <section className="surface-panel p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Wrench size={18} className="text-[#8BF000]" />
             <div>
               <h2 className="font-display text-lg font-bold text-[var(--text-primary)]">
-                Business Trade &amp; Industry Module ({ALL_TRADES.length} Supported)
+                Business Trade Module ({ALL_TRADES.length} Core Trades)
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
                 Automatically adapts call scripts, qualification questions, estimate templates, job
@@ -157,7 +157,10 @@ export function Settings() {
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           {ALL_TRADES.map((t) => {
-            const active = (settings?.tradeId || 'roofing_solar') === t.id;
+            const active =
+              (ALL_TRADES.some((item) => item.id === settings?.tradeId)
+                ? settings?.tradeId
+                : 'roofing_solar') === t.id;
             return (
               <button
                 key={t.id}

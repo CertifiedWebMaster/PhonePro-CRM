@@ -347,7 +347,7 @@ export function Layout() {
             }}
             className="w-full py-2 rounded-xl bg-[#8BF000] hover:bg-[#9DFF14] text-[#070A05] text-xs font-bold transition-colors"
           >
-            {profile.role === 'admin' ? 'All-Trades Setup' : 'Open AI Jarvis'}
+            {profile.role === 'admin' ? 'Trade Setup' : 'Open AI Jarvis'}
           </button>
         </div>
         <button

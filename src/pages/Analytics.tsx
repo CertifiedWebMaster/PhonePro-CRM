@@ -428,7 +428,10 @@ export function Analytics() {
   }, [profile]);
 
   const isInsuranceTrade =
-    trade.id === 'roofing_solar' || trade.id === 'insurance' || trade.id === 'general_contractor';
+    trade.id === 'roofing_solar' ||
+    trade.id === 'interior' ||
+    trade.id === 'water_mitigation' ||
+    trade.id === 'flooding';
 
   const stageTerms = useMemo(
     () => ({

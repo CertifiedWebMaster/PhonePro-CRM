@@ -61,7 +61,7 @@ export function Estimates() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [statusFilter, setStatusFilter] = useState<EstimateStatus | 'all'>('all');
 
-  // Top-level trade & template dropdown selectors (7 trades x 3 templates = 21)
+  // Top-level trade & template dropdown selectors (4 trades x 3 templates = 12)
   const initialTradeKey = useMemo<EstimateTradeKey>(() => {
     const match = ESTIMATE_TRADE_GROUPS.find((g) => g.firestoreTradeId === trade.id);
     return match ? match.key : 'roofing';
@@ -507,7 +507,7 @@ export function Estimates() {
     <div className="space-y-6">
       <PageHeader
         title="Estimates, Templates & Work Contracts"
-        subtitle="Select from 9 trades and 27 ready-made templates — including Interior Restoration and Water Mitigation bundles for Roofing — to auto-generate printable work contracts."
+        subtitle="Select from 4 core trades and 12 ready-made templates — including Interior Restoration, Water Mitigation, and Flooding bundles for Roofing — to auto-generate printable work contracts."
         actions={
           <button
             type="button"
@@ -542,7 +542,7 @@ export function Estimates() {
         </div>
       </div>
 
-      {/* Trade & Template Library Selector (7 trades x 3 templates each) */}
+      {/* Trade & Template Library Selector (4 trades x 3 templates each) */}
       <section className="surface-panel p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -717,18 +717,18 @@ export function Estimates() {
             </div>
           </div>
 
-          {/* Bundle Interior Restoration / Water Mitigation with Roofing */}
+          {/* Bundle Interior Restoration, Water Mitigation, or Flooding with Roofing */}
           {bundleGroups.length > 0 && (
             <div className="rounded-xl bg-[var(--bg-elevated)] border border-[#8BF000]/30 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-bold uppercase tracking-wider text-[#8BF000]">
                     {builderTradeKey === 'roofing'
-                      ? 'Bundle Interior or Water Mitigation with Roofing'
+                      ? 'Bundle Interior, Water Mitigation, or Flooding with Roofing'
                       : 'Optional Restoration Add-On Bundles'}
                   </div>
                   <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                    Add itemized Interior Restoration and/or Water Mitigation templates directly into this estimate and combined work contract ({lineItems.length}/40 line items used).
+                    Add itemized Interior Restoration, Water Mitigation, and/or Flooding templates directly into this estimate and combined work contract ({lineItems.length}/40 line items used).
                   </p>
                 </div>
                 {bundledTemplateIds.length > 0 && (
@@ -738,7 +738,7 @@ export function Estimates() {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
                 {bundleGroups.map((group) => (
                   <div
                     key={group.key}

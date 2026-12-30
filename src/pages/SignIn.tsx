@@ -164,10 +164,7 @@ export function SignIn() {
               <p className="text-slate-300 font-medium">
                 Verified Google session · Role-based CRM &amp; Dialer access
               </p>
-              <p>
-                Roofing · Water Mitigation · Interior Restoration · Solar · HVAC · Plumbing ·
-                Electrical · Windows &amp; Doors · Painting
-              </p>
+              <p>Roofing · Interior Restoration · Water Mitigation · Flooding</p>
             </div>
           </div>
         </div>
