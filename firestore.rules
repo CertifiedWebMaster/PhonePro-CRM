@@ -1,0 +1,776 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'theycallmedude09@gmail.com';
+    }
+
+    function userDocExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function getUserDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        isBootstrappedAdmin() ||
+        (userDocExists(request.auth.uid) &&
+          getUserDoc(request.auth.uid).role == 'admin' &&
+          getUserDoc(request.auth.uid).suspended == false)
+      );
+    }
+
+    function isActiveMember() {
+      return isVerified() && (
+        isBootstrappedAdmin() ||
+        (userDocExists(request.auth.uid) && getUserDoc(request.auth.uid).suspended == false)
+      );
+    }
+
+    function hasValidOptionalNumber(data, key) {
+      return !(key in data) || data[key] == null || data[key] is number;
+    }
+
+    function hasValidOptionalProperty(data) {
+      return !('property' in data) || (data.property is map && data.property.keys().size() <= 45);
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'role', 'suspended', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'photoUrl', 'role', 'suspended', 'commissionRate', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && (!('commissionRate' in data) || (data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 100))
+        && data.role in ['admin', 'agent']
+        && data.suspended is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDialList(data) {
+      return data.keys().hasAll([
+          'name', 'fileName', 'createdBy', 'createdByName', 'assignedTo',
+          'totalCount', 'pendingCount', 'inProgressCount', 'callbackCount', 'completedCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'fileName', 'createdBy', 'createdByName', 'assignedTo',
+          'totalCount', 'pendingCount', 'inProgressCount', 'callbackCount', 'completedCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.fileName is string && data.fileName.size() <= 200
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.assignedTo is list && data.assignedTo.size() <= 50
+        && (data.assignedTo.size() == 0 || data.assignedTo[0] is string)
+        && data.totalCount is int && data.totalCount >= 0 && data.totalCount <= 100000
+        && data.pendingCount is int && data.pendingCount >= 0 && data.pendingCount <= 100000
+        && data.inProgressCount is int && data.inProgressCount >= 0 && data.inProgressCount <= 100000
+        && data.callbackCount is int && data.callbackCount >= 0 && data.callbackCount <= 100000
+        && data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContact(data) {
+      return data.keys().hasAll([
+          'listId', 'name', 'phone', 'email', 'address', 'status', 'outcome',
+          'notes', 'callbackAt', 'appointmentAt', 'attempts', 'claimedBy',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'listId', 'name', 'phone', 'email', 'address', 'lat', 'lng', 'property',
+          'status', 'outcome', 'notes', 'callbackAt', 'appointmentAt',
+          'attempts', 'claimedBy', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.listId)
+        && data.name is string && data.name.size() <= 160
+        && data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 40
+        && data.email is string && data.email.size() <= 200
+        && data.address is string && data.address.size() <= 300
+        && hasValidOptionalNumber(data, 'lat')
+        && hasValidOptionalNumber(data, 'lng')
+        && hasValidOptionalProperty(data)
+        && data.status in ['pending', 'in_progress', 'callback', 'completed']
+        && data.outcome is string && data.outcome.size() <= 40
+        && data.notes is string && data.notes.size() <= 3000
+        && data.callbackAt is string && data.callbackAt.size() <= 64
+        && data.appointmentAt is string && data.appointmentAt.size() <= 64
+        && data.attempts is int && data.attempts >= 0 && data.attempts <= 500
+        && data.claimedBy is string && data.claimedBy.size() <= 128
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCallLog(data) {
+      return data.keys().hasAll([
+          'listId', 'listName', 'contactId', 'contactName', 'to', 'from',
+          'agentId', 'agentName', 'status', 'duration', 'outcome', 'notes',
+          'callbackAt', 'appointmentAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'listId', 'listName', 'contactId', 'contactName', 'to', 'from',
+          'agentId', 'agentName', 'status', 'duration', 'outcome', 'notes',
+          'callbackAt', 'appointmentAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.listId)
+        && data.listName is string && data.listName.size() <= 160
+        && isValidId(data.contactId)
+        && data.contactName is string && data.contactName.size() <= 160
+        && data.to is string && data.to.size() >= 3 && data.to.size() <= 40
+        && data.from is string && data.from.size() <= 40
+        && isValidId(data.agentId)
+        && data.agentName is string && data.agentName.size() <= 120
+        && data.status in ['dialing', 'ringing', 'in_progress', 'completed', 'no_answer', 'busy', 'skipped']
+        && data.duration is int && data.duration >= 0 && data.duration <= 86400
+        && data.outcome is string && data.outcome.size() <= 40
+        && data.notes is string && data.notes.size() <= 3000
+        && data.callbackAt is string && data.callbackAt.size() <= 64
+        && data.appointmentAt is string && data.appointmentAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll([
+          'contactId', 'listId', 'listName', 'name', 'phone', 'email', 'address',
+          'status', 'outcome', 'notes', 'callbackAt', 'appointmentAt',
+          'agentId', 'agentName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'contactId', 'listId', 'listName', 'name', 'phone', 'email', 'address',
+          'lat', 'lng', 'property', 'status', 'outcome', 'notes', 'callbackAt', 'appointmentAt',
+          'agentId', 'agentName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.contactId)
+        && isValidId(data.listId)
+        && data.listName is string && data.listName.size() <= 160
+        && data.name is string && data.name.size() <= 160
+        && data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 40
+        && data.email is string && data.email.size() <= 200
+        && data.address is string && data.address.size() <= 300
+        && hasValidOptionalNumber(data, 'lat')
+        && hasValidOptionalNumber(data, 'lng')
+        && hasValidOptionalProperty(data)
+        && data.status in ['new', 'contacted', 'callback', 'appointment', 'won', 'lost']
+        && data.outcome is string && data.outcome.size() <= 40
+        && data.notes is string && data.notes.size() <= 3000
+        && data.callbackAt is string && data.callbackAt.size() <= 64
+        && data.appointmentAt is string && data.appointmentAt.size() <= 64
+        && isValidId(data.agentId)
+        && data.agentName is string && data.agentName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttachment(data) {
+      return data.keys().hasAll([
+          'contactId', 'fileName', 'mimeType', 'size', 'dataUrl',
+          'uploadedBy', 'uploadedByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'contactId', 'fileName', 'mimeType', 'size', 'dataUrl',
+          'uploadedBy', 'uploadedByName', 'createdAt'
+        ])
+        && isValidId(data.contactId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.size is int && data.size >= 0 && data.size <= 300000
+        && data.dataUrl is string && data.dataUrl.size() >= 1 && data.dataUrl.size() <= 350000
+        && isValidId(data.uploadedBy)
+        && data.uploadedByName is string && data.uploadedByName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorkspaceSetting(data) {
+      return data.keys().hasAll(['aiProvider', 'defaultCallerId', 'callerIds', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['aiProvider', 'defaultCallerId', 'callerIds', 'tradeId', 'companyName', 'compliance', 'updatedBy', 'updatedAt'])
+        && data.aiProvider in ['gemini_conversational', 'gemini_concise']
+        && data.defaultCallerId is string && data.defaultCallerId.size() <= 40
+        && data.callerIds is list && data.callerIds.size() <= 20
+        && (data.callerIds.size() == 0 || data.callerIds[0] is string)
+        && (!('tradeId' in data) || (data.tradeId is string && data.tradeId.size() <= 60))
+        && (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 140))
+        && (!('compliance' in data) || (data.compliance is map && data.compliance.keys().size() <= 10))
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEstimate(data) {
+      return data.keys().hasAll([
+          'leadId', 'leadName', 'address', 'tradeId', 'title', 'lineItems',
+          'subtotal', 'taxRate', 'total', 'depositAmount', 'depositPaid',
+          'status', 'signedBy', 'signedAt', 'notes', 'createdBy', 'createdByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'leadId', 'leadName', 'address', 'tradeId', 'title', 'lineItems',
+          'subtotal', 'taxRate', 'total', 'depositAmount', 'depositPaid',
+          'status', 'signedBy', 'signedAt', 'notes', 'createdBy', 'createdByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.leadId is string && data.leadId.size() <= 128
+        && data.leadName is string && data.leadName.size() >= 1 && data.leadName.size() <= 160
+        && data.address is string && data.address.size() <= 300
+        && data.tradeId is string && data.tradeId.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.lineItems is list && data.lineItems.size() <= 40
+        && data.subtotal is number && data.subtotal >= 0
+        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 50
+        && data.total is number && data.total >= 0
+        && data.depositAmount is number && data.depositAmount >= 0
+        && data.depositPaid is bool
+        && data.status in ['draft', 'sent', 'viewed', 'signed', 'declined']
+        && data.signedBy is string && data.signedBy.size() <= 160
+        && data.signedAt is string && data.signedAt.size() <= 64
+        && data.notes is string && data.notes.size() <= 2000
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJob(data) {
+      return data.keys().hasAll([
+          'leadId', 'estimateId', 'customerName', 'address', 'tradeId', 'title',
+          'stage', 'scheduledDate', 'assignedToName', 'crewNotes', 'jobValue',
+          'commissionRate', 'commissionAmount', 'paymentStatus', 'progressPct',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'leadId', 'estimateId', 'customerName', 'address', 'tradeId', 'title',
+          'stage', 'scheduledDate', 'assignedToName', 'crewNotes', 'jobValue',
+          'commissionRate', 'commissionAmount', 'paymentStatus', 'progressPct',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.leadId is string && data.leadId.size() <= 128
+        && data.estimateId is string && data.estimateId.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 160
+        && data.address is string && data.address.size() <= 300
+        && data.tradeId is string && data.tradeId.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.stage in ['scheduled', 'in_progress', 'inspection', 'completed', 'invoiced']
+        && data.scheduledDate is string && data.scheduledDate.size() <= 64
+        && data.assignedToName is string && data.assignedToName.size() <= 120
+        && data.crewNotes is string && data.crewNotes.size() <= 2000
+        && data.jobValue is number && data.jobValue >= 0
+        && data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 100
+        && data.commissionAmount is number && data.commissionAmount >= 0
+        && data.paymentStatus in ['unpaid', 'deposit_paid', 'paid']
+        && data.progressPct is int && data.progressPct >= 0 && data.progressPct <= 100
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSmsCampaign(data) {
+      return data.keys().hasAll([
+          'name', 'listId', 'listName', 'audienceFilter', 'fromNumber', 'messageTemplate',
+          'deliveryMode', 'status', 'totalRecipients', 'sentCount', 'failedCount',
+          'skippedDncCount', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'listId', 'listName', 'audienceFilter', 'fromNumber', 'messageTemplate',
+          'deliveryMode', 'status', 'totalRecipients', 'sentCount', 'failedCount',
+          'skippedDncCount', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.listId is string && data.listId.size() <= 128
+        && data.listName is string && data.listName.size() >= 1 && data.listName.size() <= 160
+        && data.audienceFilter in ['all', 'pending', 'callback', 'no_answer', 'leads_only']
+        && data.fromNumber is string && data.fromNumber.size() >= 3 && data.fromNumber.size() <= 40
+        && data.messageTemplate is string && data.messageTemplate.size() >= 1 && data.messageTemplate.size() <= 1000
+        && data.deliveryMode in ['twilio_live', 'simulated']
+        && data.status in ['sending', 'completed']
+        && data.totalRecipients is int && data.totalRecipients >= 0 && data.totalRecipients <= 10000
+        && data.sentCount is int && data.sentCount >= 0 && data.sentCount <= 10000
+        && data.failedCount is int && data.failedCount >= 0 && data.failedCount <= 10000
+        && data.skippedDncCount is int && data.skippedDncCount >= 0 && data.skippedDncCount <= 10000
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSmsMessage(data) {
+      return data.keys().hasAll([
+          'campaignId', 'contactId', 'contactName', 'to', 'body', 'status',
+          'providerSid', 'errorMessage', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'campaignId', 'contactId', 'contactName', 'to', 'body', 'status',
+          'providerSid', 'errorMessage', 'createdBy', 'createdAt'
+        ])
+        && isValidId(data.campaignId)
+        && isValidId(data.contactId)
+        && data.contactName is string && data.contactName.size() <= 160
+        && data.to is string && data.to.size() >= 3 && data.to.size() <= 40
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1200
+        && data.status in ['queued', 'sent', 'simulated', 'failed', 'skipped_dnc']
+        && data.providerSid is string && data.providerSid.size() <= 128
+        && data.errorMessage is string && data.errorMessage.size() <= 300
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSmsTemplate(data) {
+      return data.keys().hasAll([
+          'name', 'category', 'body', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'category', 'body', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.category in ['storm_alert', 'follow_up', 'appointment_reminder', 're_engagement']
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1000
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. Users collection (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().suspended == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedAdmin() ? incoming().role in ['admin', 'agent'] : incoming().role == 'agent');
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'suspended', 'commissionRate', 'name', 'photoUrl', 'updatedAt'])) ||
+          (isOwner(userId) && existing().suspended == false && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    // 2. Dialing Lists & nested Contacts
+    match /lists/{listId} {
+      function canAccessListData(listData) {
+        return isAdmin() || (
+          isActiveMember() && (
+            listData.createdBy == request.auth.uid ||
+            request.auth.uid in listData.assignedTo
+          )
+        );
+      }
+
+      allow get: if isValidId(listId) && canAccessListData(existing());
+      allow list: if isAdmin() || (
+        isActiveMember() && (
+          resource.data.createdBy == request.auth.uid ||
+          request.auth.uid in resource.data.assignedTo
+        )
+      );
+      allow create: if isActiveMember()
+        && isValidId(listId)
+        && isValidDialList(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveMember()
+        && isValidId(listId)
+        && isValidDialList(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'assignedTo', 'totalCount', 'pendingCount', 'inProgressCount', 'callbackCount', 'completedCount', 'updatedAt'])) ||
+          (canAccessListData(existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['totalCount', 'pendingCount', 'inProgressCount', 'callbackCount', 'completedCount', 'updatedAt']))
+        );
+      allow delete: if isValidId(listId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+
+      match /contacts/{contactId} {
+        function parentListExists() {
+          return exists(/databases/$(database)/documents/lists/$(listId));
+        }
+
+        function canAccessParentList() {
+          return parentListExists() && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/lists/$(listId)).data.createdBy == request.auth.uid ||
+            request.auth.uid in get(/databases/$(database)/documents/lists/$(listId)).data.assignedTo
+          );
+        }
+
+        allow get: if isActiveMember() && isValidId(listId) && isValidId(contactId) && canAccessParentList();
+        allow list: if isActiveMember() && isValidId(listId) && canAccessParentList();
+        allow create: if isActiveMember()
+          && isValidId(listId)
+          && isValidId(contactId)
+          && isValidContact(incoming())
+          && incoming().listId == listId
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canAccessParentList();
+        allow update: if isActiveMember()
+          && isValidId(listId)
+          && isValidId(contactId)
+          && isValidContact(incoming())
+          && incoming().listId == existing().listId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && canAccessParentList()
+          && (
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'email', 'address', 'lat', 'lng', 'status', 'outcome', 'notes', 'callbackAt', 'appointmentAt', 'attempts', 'claimedBy', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'outcome', 'notes', 'callbackAt', 'appointmentAt', 'attempts', 'claimedBy', 'lat', 'lng', 'updatedAt'])
+          );
+        allow delete: if isValidId(listId) && isValidId(contactId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+      }
+    }
+
+    // 3. Call History
+    match /calls/{callId} {
+      allow get: if isValidId(callId) && (isAdmin() || (isActiveMember() && existing().agentId == request.auth.uid));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.agentId == request.auth.uid);
+      allow create: if isActiveMember()
+        && isValidId(callId)
+        && isValidCallLog(incoming())
+        && incoming().agentId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/lists/$(incoming().listId));
+      allow update: if isActiveMember()
+        && isValidId(callId)
+        && isValidCallLog(incoming())
+        && incoming().listId == existing().listId
+        && incoming().contactId == existing().contactId
+        && incoming().agentId == existing().agentId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'duration', 'outcome', 'notes', 'callbackAt', 'appointmentAt', 'updatedAt'])) ||
+          (existing().agentId == request.auth.uid
+            && existing().status != 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'duration', 'outcome', 'notes', 'callbackAt', 'appointmentAt', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(callId);
+    }
+
+    // 4. Leads Pipeline
+    match /leads/{leadId} {
+      allow get: if isValidId(leadId) && (isAdmin() || (isActiveMember() && existing().agentId == request.auth.uid));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.agentId == request.auth.uid);
+      allow create: if isActiveMember()
+        && isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().agentId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveMember()
+        && isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().contactId == existing().contactId
+        && incoming().listId == existing().listId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'outcome', 'notes', 'callbackAt', 'appointmentAt', 'agentId', 'agentName', 'lat', 'lng', 'property', 'name', 'phone', 'email', 'address', 'updatedAt'])) ||
+          (existing().agentId == request.auth.uid
+            && incoming().agentId == existing().agentId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'outcome', 'notes', 'callbackAt', 'appointmentAt', 'lat', 'lng', 'property', 'name', 'phone', 'email', 'address', 'updatedAt']))
+        );
+      allow delete: if isValidId(leadId) && (isAdmin() || (isActiveMember() && existing().agentId == request.auth.uid));
+    }
+
+    // 5. Contact Attachments
+    match /attachments/{attachmentId} {
+      allow get: if isValidId(attachmentId) && (isAdmin() || (isActiveMember() && existing().uploadedBy == request.auth.uid));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.uploadedBy == request.auth.uid);
+      allow create: if isActiveMember()
+        && isValidId(attachmentId)
+        && isValidAttachment(incoming())
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(attachmentId) && (isAdmin() || (isActiveMember() && existing().uploadedBy == request.auth.uid));
+    }
+
+    // 6. Workspace Settings (AI & Caller IDs)
+    match /workspaceSettings/{settingId} {
+      allow get: if isActiveMember() && settingId == 'config';
+      allow create: if isAdmin()
+        && settingId == 'config'
+        && isValidWorkspaceSetting(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && settingId == 'config'
+        && isValidWorkspaceSetting(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['aiProvider', 'defaultCallerId', 'callerIds', 'tradeId', 'companyName', 'compliance', 'updatedBy', 'updatedAt']);
+    }
+
+    // 6b. Estimates & Proposals
+    match /estimates/{estimateId} {
+      allow get: if isValidId(estimateId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveMember()
+        && isValidId(estimateId)
+        && isValidEstimate(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveMember()
+        && isValidId(estimateId)
+        && isValidEstimate(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().createdBy == request.auth.uid);
+      allow delete: if isValidId(estimateId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+    }
+
+    // 6c. Projects & Field Jobs
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveMember()
+        && isValidId(jobId)
+        && isValidJob(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveMember()
+        && isValidId(jobId)
+        && isValidJob(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().createdBy == request.auth.uid);
+      allow delete: if isValidId(jobId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+    }
+
+    // 7. Mass SMS Marketing Campaigns & nested Messages
+    match /smsCampaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveMember()
+        && isValidId(campaignId)
+        && isValidSmsCampaign(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveMember()
+        && isValidId(campaignId)
+        && isValidSmsCampaign(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'sentCount', 'failedCount', 'skippedDncCount', 'updatedAt'])) ||
+          (existing().createdBy == request.auth.uid
+            && existing().status != 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'sentCount', 'failedCount', 'skippedDncCount', 'updatedAt']))
+        );
+      allow delete: if isValidId(campaignId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+
+      match /messages/{messageId} {
+        function parentCampaignExists() {
+          return exists(/databases/$(database)/documents/smsCampaigns/$(campaignId));
+        }
+
+        function canAccessParentCampaign() {
+          return parentCampaignExists() && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/smsCampaigns/$(campaignId)).data.createdBy == request.auth.uid
+          );
+        }
+
+        allow get: if isActiveMember() && isValidId(campaignId) && isValidId(messageId) && canAccessParentCampaign();
+        allow list: if isActiveMember() && isValidId(campaignId) && canAccessParentCampaign();
+        allow create: if isActiveMember()
+          && isValidId(campaignId)
+          && isValidId(messageId)
+          && isValidSmsMessage(incoming())
+          && incoming().campaignId == campaignId
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && canAccessParentCampaign();
+        allow delete: if isValidId(campaignId) && isValidId(messageId) && canAccessParentCampaign();
+      }
+    }
+
+    // 8. Reusable SMS Marketing Templates
+    match /smsTemplates/{templateId} {
+      allow get: if isValidId(templateId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveMember()
+        && isValidId(templateId)
+        && isValidSmsTemplate(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveMember()
+        && isValidId(templateId)
+        && isValidSmsTemplate(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'body', 'updatedAt'])) ||
+          (existing().createdBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'body', 'updatedAt']))
+        );
+      allow delete: if isValidId(templateId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+    }
+
+    // 9. Real-time Agent Presence & Availability
+    function isValidAgentPresence(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'role', 'status', 'activeCallId',
+          'activeContactName', 'activePhone', 'activeListName',
+          'activeLineCount', 'dialMode', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'role', 'status', 'activeCallId',
+          'activeContactName', 'activePhone', 'activeListName',
+          'activeLineCount', 'dialMode', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role in ['admin', 'agent']
+        && data.status in ['available', 'ringing', 'on_call', 'wrap_up', 'break', 'offline']
+        && data.activeCallId is string && data.activeCallId.size() <= 128
+        && data.activeContactName is string && data.activeContactName.size() <= 160
+        && data.activePhone is string && data.activePhone.size() <= 40
+        && data.activeListName is string && data.activeListName.size() <= 160
+        && data.activeLineCount is int && data.activeLineCount >= 0 && data.activeLineCount <= 4
+        && data.dialMode in ['', 'predictive', 'progressive', 'preview']
+        && data.updatedAt is timestamp;
+    }
+
+    match /agentPresence/{userId} {
+      allow get: if isActiveMember() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isActiveMember()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidAgentPresence(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (isAdmin() ? incoming().role in ['admin', 'agent'] : incoming().role == 'agent');
+      allow update: if isActiveMember()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidAgentPresence(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (isAdmin() ? incoming().role in ['admin', 'agent'] : incoming().role == existing().role);
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 10. Archived County Re-Roof Permits (Nightly Midnight Scraper)
+    function isValidScrapedPermit(data) {
+      return data.keys().hasAll([
+          'countyId', 'countyName', 'permitNumber', 'issuedDate',
+          'propertyAddress', 'city', 'ownerName', 'estimatedValue',
+          'description', 'permitType', 'contractorName', 'contractorLicense',
+          'contractorPhone', 'parcelOrFolio', 'propertyClass', 'status',
+          'sourceUrl', 'scrapedAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'countyId', 'countyName', 'permitNumber', 'issuedDate',
+          'propertyAddress', 'city', 'ownerName', 'estimatedValue',
+          'description', 'permitType', 'contractorName', 'contractorLicense',
+          'contractorPhone', 'parcelOrFolio', 'propertyClass', 'status',
+          'lat', 'lng', 'sourceUrl', 'scrapedAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.countyId in ['miami-dade', 'orlando', 'volusia', 'seminole']
+        && data.countyName is string && data.countyName.size() >= 1 && data.countyName.size() <= 100
+        && data.permitNumber is string && data.permitNumber.size() >= 1 && data.permitNumber.size() <= 64
+        && data.issuedDate is string && data.issuedDate.size() == 10 && data.issuedDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.propertyAddress is string && data.propertyAddress.size() >= 1 && data.propertyAddress.size() <= 240
+        && data.city is string && data.city.size() <= 80
+        && data.ownerName is string && data.ownerName.size() <= 140
+        && data.estimatedValue is number && data.estimatedValue >= 0 && data.estimatedValue <= 100000000
+        && data.description is string && data.description.size() <= 260
+        && data.permitType is string && data.permitType.size() <= 60
+        && data.contractorName is string && data.contractorName.size() <= 140
+        && data.contractorLicense is string && data.contractorLicense.size() <= 50
+        && data.contractorPhone is string && data.contractorPhone.size() <= 40
+        && data.parcelOrFolio is string && data.parcelOrFolio.size() <= 60
+        && data.propertyClass is string && data.propertyClass.size() <= 60
+        && data.status is string && data.status.size() <= 50
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && data.sourceUrl is string && data.sourceUrl.size() <= 240 && data.sourceUrl.matches('^https://.*')
+        && data.scrapedAt is string && data.scrapedAt.size() <= 64
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /scrapedPermits/{permitId} {
+      allow get: if isValidId(permitId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveMember()
+        && isValidId(permitId)
+        && isValidScrapedPermit(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActiveMember()
+        && isValidId(permitId)
+        && isValidScrapedPermit(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().createdBy == request.auth.uid);
+      allow delete: if isValidId(permitId) && (isAdmin() || (isActiveMember() && existing().createdBy == request.auth.uid));
+    }
+  }
+}

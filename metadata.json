@@ -1,0 +1,6 @@
+{
+  "name": "AutoDialer",
+  "description": "Power dialing workspace with call queues, qualification scripts, lead pipeline, map view, call history, team management, and AI call assistance.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

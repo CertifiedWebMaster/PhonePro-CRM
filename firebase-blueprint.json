@@ -1,0 +1,512 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated workspace team member profile and role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["admin", "agent"] },
+        "suspended": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "role", "suspended", "createdAt", "updatedAt"]
+    },
+    "DialList": {
+      "title": "DialList",
+      "description": "Uploaded contact list used as a power-dialing queue.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "assignedTo": { "type": "array", "description": "UIDs of assigned team members (max 50)." },
+        "totalCount": { "type": "integer" },
+        "pendingCount": { "type": "integer" },
+        "inProgressCount": { "type": "integer" },
+        "callbackCount": { "type": "integer" },
+        "completedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "fileName",
+        "createdBy",
+        "createdByName",
+        "assignedTo",
+        "totalCount",
+        "pendingCount",
+        "inProgressCount",
+        "callbackCount",
+        "completedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "Individual homeowner/prospect record inside a dialing list.",
+      "type": "object",
+      "properties": {
+        "listId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 300 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "property": { "type": "object", "description": "Optional property valuation, sale history, roof condition, and building dossier." },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "callback", "completed"] },
+        "outcome": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "callbackAt": { "type": "string", "maxLength": 64 },
+        "appointmentAt": { "type": "string", "maxLength": 64 },
+        "attempts": { "type": "integer" },
+        "claimedBy": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "listId",
+        "name",
+        "phone",
+        "email",
+        "address",
+        "status",
+        "outcome",
+        "notes",
+        "callbackAt",
+        "appointmentAt",
+        "attempts",
+        "claimedBy",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CallLog": {
+      "title": "CallLog",
+      "description": "Outbound call record with duration, outcome, qualification checks, and notes.",
+      "type": "object",
+      "properties": {
+        "listId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listName": { "type": "string", "maxLength": 160 },
+        "contactId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contactName": { "type": "string", "maxLength": 160 },
+        "to": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "from": { "type": "string", "maxLength": 40 },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["dialing", "ringing", "in_progress", "completed", "no_answer", "busy", "skipped"] },
+        "duration": { "type": "integer" },
+        "outcome": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "callbackAt": { "type": "string", "maxLength": 64 },
+        "appointmentAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "listId",
+        "listName",
+        "contactId",
+        "contactName",
+        "to",
+        "from",
+        "agentId",
+        "agentName",
+        "status",
+        "duration",
+        "outcome",
+        "notes",
+        "callbackAt",
+        "appointmentAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Qualified prospect or booked appointment promoted from a call.",
+      "type": "object",
+      "properties": {
+        "contactId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listName": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 300 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "property": { "type": "object", "description": "Optional property valuation, sale history, roof condition, and building dossier." },
+        "status": { "type": "string", "enum": ["new", "contacted", "callback", "appointment", "won", "lost"] },
+        "outcome": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "callbackAt": { "type": "string", "maxLength": 64 },
+        "appointmentAt": { "type": "string", "maxLength": 64 },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "contactId",
+        "listId",
+        "listName",
+        "name",
+        "phone",
+        "email",
+        "address",
+        "status",
+        "outcome",
+        "notes",
+        "callbackAt",
+        "appointmentAt",
+        "agentId",
+        "agentName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Attachment": {
+      "title": "Attachment",
+      "description": "File attachment stored for a contact or lead record.",
+      "type": "object",
+      "properties": {
+        "contactId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "size": { "type": "integer" },
+        "dataUrl": { "type": "string", "minLength": 1, "maxLength": 350000 },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploadedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "contactId",
+        "fileName",
+        "mimeType",
+        "size",
+        "dataUrl",
+        "uploadedBy",
+        "uploadedByName",
+        "createdAt"
+      ]
+    },
+    "WorkspaceSetting": {
+      "title": "WorkspaceSetting",
+      "description": "Shared workspace configuration for AI assistant style and caller IDs.",
+      "type": "object",
+      "properties": {
+        "aiProvider": { "type": "string", "enum": ["gemini_conversational", "gemini_concise"] },
+        "defaultCallerId": { "type": "string", "maxLength": 40 },
+        "callerIds": { "type": "array", "description": "List of verified outbound caller ID strings (max 20)." },
+        "tradeId": { "type": "string", "maxLength": 60 },
+        "companyName": { "type": "string", "maxLength": 140 },
+        "compliance": { "type": "object", "description": "Calling hours, DNC, recording consent, and SMS opt-out settings." },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["aiProvider", "defaultCallerId", "callerIds", "updatedBy", "updatedAt"]
+    },
+    "Estimate": {
+      "title": "Estimate",
+      "description": "Trade-specific customer proposal/estimate with line items, deposit, and e-signature.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string", "maxLength": 128 },
+        "leadName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "tradeId": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "lineItems": { "type": "array", "description": "Line item rows (max 40)." },
+        "subtotal": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "total": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "depositPaid": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "sent", "viewed", "signed", "declined"] },
+        "signedBy": { "type": "string", "maxLength": 160 },
+        "signedAt": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "leadId", "leadName", "address", "tradeId", "title", "lineItems",
+        "subtotal", "taxRate", "total", "depositAmount", "depositPaid",
+        "status", "signedBy", "signedAt", "notes", "createdBy", "createdByName",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "Scheduled field project / work order with progress, crew notes, and commission tracking.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string", "maxLength": 128 },
+        "estimateId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "tradeId": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "stage": { "type": "string", "enum": ["scheduled", "in_progress", "inspection", "completed", "invoiced"] },
+        "scheduledDate": { "type": "string", "maxLength": 64 },
+        "assignedToName": { "type": "string", "maxLength": 120 },
+        "crewNotes": { "type": "string", "maxLength": 2000 },
+        "jobValue": { "type": "number" },
+        "commissionRate": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "deposit_paid", "paid"] },
+        "progressPct": { "type": "integer" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "leadId", "estimateId", "customerName", "address", "tradeId", "title",
+        "stage", "scheduledDate", "assignedToName", "crewNotes", "jobValue",
+        "commissionRate", "commissionAmount", "paymentStatus", "progressPct",
+        "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "SmsCampaign": {
+      "title": "SmsCampaign",
+      "description": "Mass marketing SMS broadcast sent to a dialing list segment or leads audience.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "listId": { "type": "string", "maxLength": 128 },
+        "listName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "audienceFilter": { "type": "string", "enum": ["all", "pending", "callback", "no_answer", "leads_only"] },
+        "fromNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "messageTemplate": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "deliveryMode": { "type": "string", "enum": ["twilio_live", "simulated"] },
+        "status": { "type": "string", "enum": ["sending", "completed"] },
+        "totalRecipients": { "type": "integer" },
+        "sentCount": { "type": "integer" },
+        "failedCount": { "type": "integer" },
+        "skippedDncCount": { "type": "integer" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "listId",
+        "listName",
+        "audienceFilter",
+        "fromNumber",
+        "messageTemplate",
+        "deliveryMode",
+        "status",
+        "totalRecipients",
+        "sentCount",
+        "failedCount",
+        "skippedDncCount",
+        "createdBy",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SmsMessage": {
+      "title": "SmsMessage",
+      "description": "Individual personalized SMS delivery log inside a campaign.",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contactId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contactName": { "type": "string", "maxLength": 160 },
+        "to": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["queued", "sent", "simulated", "failed", "skipped_dnc"] },
+        "providerSid": { "type": "string", "maxLength": 128 },
+        "errorMessage": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "campaignId",
+        "contactId",
+        "contactName",
+        "to",
+        "body",
+        "status",
+        "providerSid",
+        "errorMessage",
+        "createdBy",
+        "createdAt"
+      ]
+    },
+    "SmsTemplate": {
+      "title": "SmsTemplate",
+      "description": "Saved SMS marketing copy template with merge tags.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["storm_alert", "follow_up", "appointment_reminder", "re_engagement"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "body", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "AgentPresence": {
+      "title": "AgentPresence",
+      "description": "Real-time agent availability and active call status for the live operations dashboard.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "agent"] },
+        "status": { "type": "string", "enum": ["available", "ringing", "on_call", "wrap_up", "break", "offline"] },
+        "activeCallId": { "type": "string", "maxLength": 128 },
+        "activeContactName": { "type": "string", "maxLength": 160 },
+        "activePhone": { "type": "string", "maxLength": 40 },
+        "activeListName": { "type": "string", "maxLength": 160 },
+        "activeLineCount": { "type": "integer" },
+        "dialMode": { "type": "string", "enum": ["", "predictive", "progressive", "preview"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "name",
+        "role",
+        "status",
+        "activeCallId",
+        "activeContactName",
+        "activePhone",
+        "activeListName",
+        "activeLineCount",
+        "dialMode",
+        "updatedAt"
+      ]
+    },
+    "ScrapedPermit": {
+      "title": "ScrapedPermit",
+      "description": "Public county re-roof permit records captured by the nightly midnight scraper and archived by workspace members.",
+      "type": "object",
+      "properties": {
+        "countyId": { "type": "string", "enum": ["miami-dade", "orlando", "volusia", "seminole"] },
+        "countyName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "permitNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "issuedDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "propertyAddress": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "city": { "type": "string", "maxLength": 80 },
+        "ownerName": { "type": "string", "maxLength": 140 },
+        "estimatedValue": { "type": "number" },
+        "description": { "type": "string", "maxLength": 260 },
+        "permitType": { "type": "string", "maxLength": 60 },
+        "contractorName": { "type": "string", "maxLength": 140 },
+        "contractorLicense": { "type": "string", "maxLength": 50 },
+        "contractorPhone": { "type": "string", "maxLength": 40 },
+        "parcelOrFolio": { "type": "string", "maxLength": 60 },
+        "propertyClass": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "maxLength": 50 },
+        "lat": { "type": ["number", "null"] },
+        "lng": { "type": ["number", "null"] },
+        "sourceUrl": { "type": "string", "maxLength": 240 },
+        "scrapedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "countyId",
+        "countyName",
+        "permitNumber",
+        "issuedDate",
+        "propertyAddress",
+        "city",
+        "ownerName",
+        "estimatedValue",
+        "description",
+        "permitType",
+        "contractorName",
+        "contractorLicense",
+        "contractorPhone",
+        "parcelOrFolio",
+        "propertyClass",
+        "status",
+        "sourceUrl",
+        "scrapedAt",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Workspace user accounts and role assignments (PII restricted to owner or admin)."
+    },
+    "/agentPresence/{userId}": {
+      "schema": { "$ref": "#/entities/AgentPresence" },
+      "description": "Real-time agent availability and current dialing session state (owner or admin read)."
+    },
+    "/lists/{listId}": {
+      "schema": { "$ref": "#/entities/DialList" },
+      "description": "Power-dialing contact lists with team assignment and progress counters."
+    },
+    "/lists/{listId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "Contacts belonging to a dialing list; gated by parent list access."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallLog" },
+      "description": "Outbound call history records scoped to the dialing agent or admins."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Qualified leads and booked appointments scoped to the assigned agent or admins."
+    },
+    "/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/Attachment" },
+      "description": "Files attached to contacts/leads."
+    },
+    "/workspaceSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSetting" },
+      "description": "Team-wide Trade, AI, Compliance, and Caller ID configuration (document ID 'config')."
+    },
+    "/estimates/{estimateId}": {
+      "schema": { "$ref": "#/entities/Estimate" },
+      "description": "Trade estimates, proposals, e-signatures, and deposit tracking."
+    },
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/Job" },
+      "description": "Scheduled field projects, work orders, progress, and rep commissions."
+    },
+    "/smsCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/SmsCampaign" },
+      "description": "Mass SMS marketing campaigns scoped to creator or admins."
+    },
+    "/smsCampaigns/{campaignId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SmsMessage" },
+      "description": "Per-recipient SMS delivery logs gated by parent campaign access."
+    },
+    "/smsTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/SmsTemplate" },
+      "description": "Saved SMS marketing copy templates scoped to creator or admins."
+    },
+    "/scrapedPermits/{permitId}": {
+      "schema": { "$ref": "#/entities/ScrapedPermit" },
+      "description": "Archived county re-roof permits captured by the nightly midnight scraper, scoped to creator or admins."
+    }
+  }
+}
