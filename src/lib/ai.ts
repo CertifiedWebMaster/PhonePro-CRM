@@ -14,6 +14,8 @@ export interface SuggestOutcomeResponse {
 
 export interface TwilioStatusResponse {
   configured: boolean;
+  hasCredentials?: boolean;
+  connected?: boolean;
   mode: 'twilio_live' | 'browser_softphone';
   checks: {
     accountSid: boolean;
@@ -22,7 +24,16 @@ export interface TwilioStatusResponse {
     twimlApp: boolean;
     callerId: boolean;
   };
+  credDiagnostics?: {
+    sid_length: number;
+    token_length: number;
+    sid_valid_format: boolean;
+    token_valid_format: boolean;
+    is_api_key: boolean;
+    likely_swapped: boolean;
+  } | null;
   defaultCallerId: string;
+  webhookBase?: string;
   voiceWebhookUrl: string;
 }
 

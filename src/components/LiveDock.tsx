@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { fmtDur, type Contact } from '../types';
 
-export type DialPhase = 'idle' | 'ringing' | 'live' | 'wrapup';
+export type DialPhase = 'idle' | 'connecting' | 'ringing' | 'live' | 'wrapup' | 'done';
 
 interface LiveDockProps {
   phase: DialPhase;
@@ -37,9 +37,11 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 
 const PHASE_COPY: Record<DialPhase, { label: string; color: string }> = {
   idle: { label: 'Ready to dial', color: 'text-[var(--text-secondary)]' },
-  ringing: { label: 'Ringing prospect', color: 'text-amber-500' },
+  connecting: { label: 'Connecting…', color: 'text-amber-400' },
+  ringing: { label: 'Ringing prospect', color: 'text-amber-500 animate-pulse' },
   live: { label: 'Connected · Live call', color: 'text-emerald-500' },
   wrapup: { label: 'Call ended · Log outcome', color: 'text-sky-500' },
+  done: { label: 'List complete', color: 'text-[#8BF000]' },
 };
 
 export function LiveDock({
@@ -140,10 +142,12 @@ export function LiveDock({
           ) : (
             <div className="pt-1">
               <h2 className="font-display text-2xl font-bold text-[var(--text-primary)]">
-                No active call
+                {phase === 'done' ? 'Nothing left to dial' : 'No active call'}
               </h2>
               <p className="text-sm text-[var(--text-secondary)] mt-1">
-                Select a dialing list above and click Start dialing, or choose any contact from the queue below.
+                {phase === 'done'
+                  ? 'Every eligible contact in this list has been dialed. Requeue unanswered numbers or import a new Excel/CSV sheet.'
+                  : 'Select a dialing list above and click Start dialing, or choose any contact from the queue below.'}
               </p>
             </div>
           )}

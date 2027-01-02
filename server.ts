@@ -15,6 +15,26 @@ import {
   updateScraperConfig,
   type CountySourceId,
 } from './server/permitScraper.ts';
+import {
+  candidateWebhookBases,
+  createVoiceResponse,
+  createVoiceToken,
+  formatTwilioError,
+  getPreparedCall,
+  getTwilioCredDiagnostics,
+  getTwilioCreds,
+  hasTwilioCreds,
+  isTwilioReady,
+  listTwilioNumbers,
+  loadTwilioState,
+  normalizeE164,
+  registerPreparedCall,
+  resolvePublicBase,
+  setupTwilioApp,
+  updatePreparedCall,
+  validateTwilioSignature,
+  verifyTwilioCaller,
+} from './server/twilioService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,175 +73,345 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
 
-  // Health / Twilio Voice status endpoint
-  app.get('/api/twilio/status', (_req, res) => {
-    const accountSid = Boolean(process.env.TWILIO_ACCOUNT_SID);
-    const authToken = Boolean(process.env.TWILIO_AUTH_TOKEN);
-    const apiKey = Boolean(process.env.TWILIO_API_KEY && process.env.TWILIO_API_SECRET);
-    const twimlApp = Boolean(process.env.TWILIO_TWIML_APP_SID);
-    const callerId = process.env.TWILIO_CALLER_ID || '';
-    const liveReady = accountSid && authToken && apiKey && twimlApp && Boolean(callerId);
-
-    res.json({
-      configured: liveReady,
-      mode: liveReady ? 'twilio_live' : 'browser_softphone',
-      checks: {
-        accountSid,
-        authToken,
-        apiKey,
-        twimlApp,
-        callerId: Boolean(callerId),
-      },
-      defaultCallerId: callerId,
-      voiceWebhookUrl: `${process.env.APP_URL || ''}/api/twilio/voice`,
+  // -------- TWILIO BROWSER CALLING (PHONEPRO-WORKING ENGINE) --------
+  const publicBaseFromReq = (req: express.Request) =>
+    resolvePublicBase({
+      appUrl: process.env.APP_URL,
+      forwardedHost: String(req.headers['x-forwarded-host'] || ''),
+      host: String(req.headers.host || ''),
+      forwardedProto: String(req.headers['x-forwarded-proto'] || req.protocol || 'https'),
+      origin: String(req.headers.origin || ''),
     });
-  });
 
-  // Authenticated Twilio Voice AccessToken (HS256 JWT matching Twilio's AccessToken spec)
-  app.get('/api/twilio/token', requireFirebaseAuth, (req, res) => {
-    const accountSid = process.env.TWILIO_ACCOUNT_SID || '';
-    const apiKey = process.env.TWILIO_API_KEY || '';
-    const apiSecret = process.env.TWILIO_API_SECRET || '';
-    const twimlAppSid = process.env.TWILIO_TWIML_APP_SID || '';
+  let twilioSetupPromise: Promise<void> | null = null;
 
-    if (!accountSid || !apiKey || !apiSecret || !twimlAppSid) {
-      res.status(503).json({
-        configured: false,
-        mode: 'browser_softphone',
-        detail: 'Live Twilio Voice credentials are not configured. Using built-in browser softphone.',
-      });
-      return;
-    }
+  async function ensureTwilioReady(req: express.Request) {
+    const base = publicBaseFromReq(req);
+    const current = loadTwilioState();
+    const { sid } = getTwilioCreds();
+    const stale =
+      !current.updated_at || Date.now() - new Date(current.updated_at).getTime() > 10 * 60 * 1000;
+    const needsSetup =
+      hasTwilioCreds() &&
+      sid.startsWith('AC') &&
+      (!isTwilioReady(current) || current.base_url !== base || stale);
 
-    const authUser = (req as { authUser?: { uid?: string } }).authUser;
-    const rawIdentity = (authUser?.uid || 'agent').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'agent';
-    const now = Math.floor(Date.now() / 1000);
-    const exp = now + 3600;
+    if (!needsSetup) return current;
 
-    const b64url = (input: string | Buffer) =>
-      Buffer.from(input)
-        .toString('base64')
-        .replace(/=/g, '')
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_');
-
-    const header = b64url(JSON.stringify({ typ: 'JWT', alg: 'HS256', cty: 'twilio-fpa;v=1' }));
-    const payload = b64url(
-      JSON.stringify({
-        jti: `${apiKey}-${now}-${crypto.randomBytes(4).toString('hex')}`,
-        iss: apiKey,
-        sub: accountSid,
-        iat: now,
-        nbf: now,
-        exp,
-        grants: {
-          identity: rawIdentity,
-          voice: {
-            incoming: { allow: false },
-            outgoing: { application_sid: twimlAppSid },
-          },
-        },
-      })
-    );
-    const signature = b64url(
-      crypto.createHmac('sha256', apiSecret).update(`${header}.${payload}`).digest()
-    );
-
-    res.json({
-      configured: true,
-      mode: 'twilio_live',
-      identity: rawIdentity,
-      expiresAt: new Date(exp * 1000).toISOString(),
-      token: `${header}.${payload}.${signature}`,
-    });
-  });
-
-  // Authenticated Twilio Caller IDs listing (reads real Twilio incoming + verified numbers when configured)
-  app.get('/api/twilio/caller-ids', requireFirebaseAuth, async (_req, res) => {
-    const accountSid = process.env.TWILIO_ACCOUNT_SID || '';
-    const authToken = process.env.TWILIO_AUTH_TOKEN || '';
-    const defaultCallerId = process.env.TWILIO_CALLER_ID || '';
-
-    if (!accountSid || !authToken) {
-      res.json({
-        configured: false,
-        default: defaultCallerId,
-        numbers: [],
-      });
-      return;
+    if (!twilioSetupPromise) {
+      twilioSetupPromise = (async () => {
+        try {
+          await setupTwilioApp(loadTwilioState(), base);
+        } finally {
+          twilioSetupPromise = null;
+        }
+      })();
     }
 
     try {
-      const authHeader = `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString('base64')}`;
-      const base = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}`;
-      const [incRes, verRes] = await Promise.all([
-        fetch(`${base}/IncomingPhoneNumbers.json?PageSize=30`, {
-          headers: { Authorization: authHeader },
-          signal: AbortSignal.timeout(8000),
-        }),
-        fetch(`${base}/OutgoingCallerIds.json?PageSize=30`, {
-          headers: { Authorization: authHeader },
-          signal: AbortSignal.timeout(8000),
-        }),
-      ]);
+      await twilioSetupPromise;
+    } catch (err) {
+      const latest = loadTwilioState();
+      if (!isTwilioReady(latest) || latest.base_url !== base) {
+        throw new Error(formatTwilioError(err));
+      }
+    }
+    return loadTwilioState();
+  }
 
-      const numbers: Array<{ number: string; label: string; source: 'incoming' | 'verified' }> = [];
-      const seen = new Set<string>();
-      const pushNum = (num: unknown, label: unknown, source: 'incoming' | 'verified') => {
-        if (typeof num !== 'string' || !num.trim() || seen.has(num.trim())) return;
-        seen.add(num.trim());
-        numbers.push({
-          number: num.trim(),
-          label: typeof label === 'string' && label.trim() ? label.trim() : num.trim(),
-          source,
+  function buildTwilioStatusPayload() {
+    const state = loadTwilioState();
+    const { sid, authToken } = getTwilioCreds();
+    const hasCreds = hasTwilioCreds();
+    const connected = isTwilioReady(state);
+    const callerId = (process.env.TWILIO_CALLER_ID || '').trim();
+    const webhookBase = state.base_url || (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    const mode: 'twilio_live' | 'browser_softphone' =
+      hasCreds && sid.startsWith('AC') ? 'twilio_live' : 'browser_softphone';
+
+    return {
+      configured: connected || (hasCreds && sid.startsWith('AC')),
+      hasCredentials: hasCreds,
+      connected,
+      mode,
+      checks: {
+        accountSid: Boolean(sid),
+        authToken: Boolean(authToken),
+        apiKey: Boolean(state.api_key_sid && state.api_key_secret),
+        twimlApp: Boolean(state.twiml_app_sid),
+        callerId: Boolean(callerId),
+      },
+      credDiagnostics: hasCreds ? getTwilioCredDiagnostics() : null,
+      defaultCallerId: callerId,
+      webhookBase,
+      voiceWebhookUrl: `${webhookBase}/api/twilio/voice`,
+    };
+  }
+
+  function verifiedTwilioWebhook(
+    req: express.Request,
+    routePath: string
+  ): { params: Record<string, string>; base: string } | null {
+    const state = loadTwilioState();
+    const params: Record<string, string> = {};
+    if (req.body && typeof req.body === 'object') {
+      for (const [k, v] of Object.entries(req.body as Record<string, unknown>)) {
+        params[k] = String(v ?? '');
+      }
+    }
+    const queryIdx = req.originalUrl.indexOf('?');
+    const query = queryIdx >= 0 ? req.originalUrl.slice(queryIdx) : '';
+    const sig = String(req.headers['x-twilio-signature'] || '');
+    const bases = candidateWebhookBases({
+      appUrl: process.env.APP_URL,
+      forwardedHost: String(req.headers['x-forwarded-host'] || ''),
+      host: String(req.headers.host || ''),
+      forwardedProto: String(req.headers['x-forwarded-proto'] || req.protocol || 'https'),
+      origin: String(req.headers.origin || ''),
+      savedBase: state.base_url,
+      savedApps: (state.apps || []).map((a) => a.base_url),
+    });
+    const matched = bases.find((b) =>
+      validateTwilioSignature(`${b}${routePath}${query}`, params, sig)
+    );
+    if (!matched) {
+      console.warn(`[twilio] Signature mismatch on ${routePath}`, {
+        hasSignature: Boolean(sig),
+        checkedBases: bases,
+      });
+      return null;
+    }
+    return { params, base: matched };
+  }
+
+  // Health / Twilio Voice status endpoint
+  app.get('/api/twilio/status', (_req, res) => {
+    res.json(buildTwilioStatusPayload());
+  });
+
+  // One-click auto-provision / reconnect Twilio TwiML App & Browser Token API Key
+  app.post('/api/twilio/setup', requireFirebaseAuth, async (req, res) => {
+    if (!hasTwilioCreds()) {
+      res.status(409).json({
+        detail: 'Add TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in environment secrets first.',
+      });
+      return;
+    }
+    if (!getTwilioCreds().sid.startsWith('AC')) {
+      res.status(400).json({
+        detail:
+          "The saved TWILIO_ACCOUNT_SID must start with 'AC' (an 'SK' value is an API key, not the Account SID).",
+      });
+      return;
+    }
+    try {
+      await setupTwilioApp(loadTwilioState(), publicBaseFromReq(req));
+      res.json(buildTwilioStatusPayload());
+    } catch (err) {
+      res.status(400).json({ detail: formatTwilioError(err) });
+    }
+  });
+
+  // Register outbound call metadata server-side before device.connect() (PhonePro-Working flow)
+  app.post('/api/twilio/prepare-call', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as { authUser?: { uid?: string } }).authUser;
+    const agentId = (authUser?.uid || '').trim();
+    const callId = String(req.body?.callId || '').trim().slice(0, 128);
+    const to = normalizeE164(req.body?.to);
+    const from =
+      normalizeE164(req.body?.from) || normalizeE164(process.env.TWILIO_CALLER_ID);
+
+    if (!callId || !agentId) {
+      res.status(400).json({ detail: 'Valid callId and authenticated session are required.' });
+      return;
+    }
+    if (!to) {
+      res.status(400).json({ detail: 'Enter a valid destination phone number.' });
+      return;
+    }
+    const prepared = registerPreparedCall({ callId, agentId, to, from });
+    res.json({ ok: true, callId: prepared.callId, to: prepared.to, from: prepared.from });
+  });
+
+  // Read latest Twilio carrier status + duration captured by /api/twilio/dial-status
+  app.get('/api/twilio/call-status/:callId', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as { authUser?: { uid?: string } }).authUser;
+    const call = getPreparedCall(String(req.params.callId || ''));
+    if (!call || (authUser?.uid && call.agentId !== authUser.uid)) {
+      res.json({ found: false, callId: req.params.callId, status: '', duration: 0 });
+      return;
+    }
+    res.json({
+      found: true,
+      callId: call.callId,
+      status: call.status,
+      duration: call.duration,
+    });
+  });
+
+  // Authenticated Twilio Voice AccessToken (auto-provisions TwiML App + API Key when needed)
+  app.get('/api/twilio/token', requireFirebaseAuth, async (req, res) => {
+    if (!hasTwilioCreds()) {
+      res.status(503).json({
+        configured: false,
+        mode: 'browser_softphone',
+        detail: 'Live Twilio credentials are not configured. Using built-in browser softphone.',
+      });
+      return;
+    }
+    try {
+      const state = await ensureTwilioReady(req);
+      if (!isTwilioReady(state)) {
+        res.status(409).json({
+          configured: false,
+          mode: 'browser_softphone',
+          detail: "Twilio isn't connected yet. Open Settings and click Reconnect Twilio.",
         });
-      };
-
-      if (incRes.ok) {
-        const inc = (await incRes.json()) as {
-          incoming_phone_numbers?: Array<{ phone_number?: string; friendly_name?: string }>;
-        };
-        (inc.incoming_phone_numbers || []).forEach((n) => pushNum(n.phone_number, n.friendly_name, 'incoming'));
+        return;
       }
-      if (verRes.ok) {
-        const ver = (await verRes.json()) as {
-          outgoing_caller_ids?: Array<{ phone_number?: string; friendly_name?: string }>;
-        };
-        (ver.outgoing_caller_ids || []).forEach((n) => pushNum(n.phone_number, n.friendly_name, 'verified'));
-      }
+      const authUser = (req as { authUser?: { uid?: string } }).authUser;
+      const identity =
+        (authUser?.uid || 'agent').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'agent';
+      res.json({
+        configured: true,
+        mode: 'twilio_live',
+        identity,
+        token: createVoiceToken(state, identity),
+      });
+    } catch (err) {
+      res.status(409).json({
+        configured: false,
+        mode: 'browser_softphone',
+        detail: err instanceof Error ? err.message : 'Unable to create Twilio Voice token.',
+      });
+    }
+  });
 
+  // Authenticated Twilio Caller IDs listing (incoming + verified numbers via Twilio SDK)
+  app.get('/api/twilio/caller-ids', requireFirebaseAuth, async (req, res) => {
+    const defaultCallerId = (process.env.TWILIO_CALLER_ID || '').trim();
+    if (!hasTwilioCreds() || !getTwilioCreds().sid.startsWith('AC')) {
+      res.json({ configured: false, default: defaultCallerId, numbers: [] });
+      return;
+    }
+    try {
+      const forceRefresh = req.query.refresh === '1';
+      const numbers = await listTwilioNumbers(forceRefresh);
       res.json({
         configured: true,
         default: defaultCallerId || numbers[0]?.number || '',
         numbers,
       });
     } catch (err) {
-      console.error('Twilio caller-ids lookup error:', err instanceof Error ? err.message : err);
-      res.status(502).json({
+      res.status(400).json({
         configured: true,
         default: defaultCallerId,
         numbers: [],
-        detail: 'Unable to reach Twilio REST API for caller IDs.',
+        detail: formatTwilioError(err),
       });
     }
   });
 
-  // TwiML Voice webhook for live Twilio Voice apps
-  app.post('/api/twilio/voice', express.urlencoded({ extended: false }), (req, res) => {
-    const to = typeof req.body?.To === 'string' ? req.body.To.replace(/[^\d+]/g, '') : '';
-    const from =
-      typeof req.body?.From === 'string'
-        ? req.body.From.replace(/[^\d+]/g, '')
-        : (process.env.TWILIO_CALLER_ID || '').replace(/[^\d+]/g, '');
-    const safeTo = to.slice(0, 20);
-    const safeFrom = from.slice(0, 20);
-    if (!safeTo || safeTo.replace(/\D/g, '').length < 7) {
-      res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Say>Invalid destination number.</Say></Response>');
+  // Start Twilio phone verification call for adding a real cell/office caller ID
+  app.post('/api/twilio/verify-caller', requireFirebaseAuth, async (req, res) => {
+    const phone = normalizeE164(req.body?.number);
+    if (!phone) {
+      res.status(400).json({ detail: 'Enter a valid phone number.' });
       return;
     }
-    res.type('text/xml').send(
-      `<?xml version="1.0" encoding="UTF-8"?><Response><Dial callerId="${safeFrom}" record="record-from-answer-dual"><Number>${safeTo}</Number></Dial></Response>`
-    );
+    if (!hasTwilioCreds() || !getTwilioCreds().sid.startsWith('AC')) {
+      res.status(409).json({ detail: 'Twilio credentials are missing or invalid.' });
+      return;
+    }
+    try {
+      const validationCode = await verifyTwilioCaller(
+        phone,
+        String(req.body?.name || '').trim().slice(0, 60)
+      );
+      res.json({ number: phone, validationCode });
+    } catch (err) {
+      res.status(400).json({ detail: formatTwilioError(err) });
+    }
+  });
+
+  // TwiML Voice webhook (signature-validated, uses prepared call binding & dial-status callback)
+  app.post('/api/twilio/voice', express.urlencoded({ extended: false }), (req, res) => {
+    const verified = verifiedTwilioWebhook(req, '/api/twilio/voice');
+    if (!verified) {
+      res.status(403).type('text/plain').send('Invalid Twilio signature');
+      return;
+    }
+    const { params, base } = verified;
+    const twiml = createVoiceResponse();
+    const callId = String(params.call_id || '').trim();
+    const prepared = callId ? getPreparedCall(callId) : undefined;
+
+    if (prepared) {
+      if (params.From && params.From !== `client:${prepared.agentId}`) {
+        twiml.say('This call could not be verified. Please hang up and try dialing again.');
+        res.type('application/xml').send(twiml.toString());
+        return;
+      }
+      const callerId = prepared.from || normalizeE164(process.env.TWILIO_CALLER_ID);
+      if (!callerId || !prepared.to) {
+        updatePreparedCall(callId, { status: 'failed' });
+        twiml.say('Missing caller ID or destination number. Please check Settings.');
+        res.type('application/xml').send(twiml.toString());
+        return;
+      }
+      updatePreparedCall(callId, {
+        status: 'initiated',
+        callSid: params.CallSid || null,
+      });
+      const dial = twiml.dial({
+        callerId,
+        answerOnBridge: true,
+        timeout: 30,
+        method: 'POST',
+        action: `${base}/api/twilio/dial-status?call_id=${encodeURIComponent(callId)}`,
+      });
+      dial.number(prepared.to);
+      res.type('application/xml').send(twiml.toString());
+      return;
+    }
+
+    // Fallback check when invoked with direct To/From
+    const to = normalizeE164(params.To);
+    const from =
+      normalizeE164(params.From) || normalizeE164(process.env.TWILIO_CALLER_ID);
+    if (!to || !from) {
+      twiml.say('This call could not be placed. Please hang up and try dialing again.');
+      res.type('application/xml').send(twiml.toString());
+      return;
+    }
+    const dial = twiml.dial({
+      callerId: from,
+      answerOnBridge: true,
+      timeout: 30,
+      method: 'POST',
+      action: `${base}/api/twilio/dial-status`,
+    });
+    dial.number(to);
+    res.type('application/xml').send(twiml.toString());
+  });
+
+  // TwiML Dial Status webhook (captures real carrier status + billable duration)
+  app.post('/api/twilio/dial-status', express.urlencoded({ extended: false }), (req, res) => {
+    const verified = verifiedTwilioWebhook(req, '/api/twilio/dial-status');
+    if (!verified) {
+      res.status(403).type('text/plain').send('Invalid Twilio signature');
+      return;
+    }
+    const { params } = verified;
+    const callId = String(req.query.call_id || '').trim();
+    if (callId) {
+      updatePreparedCall(callId, {
+        status: params.DialCallStatus || 'completed',
+        duration: Number.parseInt(params.DialCallDuration || '0', 10) || 0,
+        dialSid: params.DialCallSid || null,
+      });
+    }
+    res.type('application/xml').send(createVoiceResponse().toString());
   });
 
   // AI Talking Points (Interactions API with gemini-helium)

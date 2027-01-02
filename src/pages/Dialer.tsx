@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Play,
+  Pause,
   Square,
   Plus,
   Loader2,
@@ -48,7 +49,7 @@ import {
 import { analyzeCallWithAi, fetchTwilioStatus, type CallCoachResponse } from '../lib/ai';
 import { downloadAppointmentIcs } from '../lib/calendar';
 import { softphoneAudio } from '../lib/softphone';
-import { twilioVoiceClient } from '../lib/twilioVoice';
+import { friendlyTwilioError, isFictionalUsNumber, twilioVoiceClient } from '../lib/twilioVoice';
 import { focusElement } from '../lib/scrollFocus';
 import {
   EMPTY_CHECKS,
@@ -79,6 +80,26 @@ interface ActiveSession {
 
 type DialingMode = 'predictive' | 'progressive' | 'preview';
 type QueueTab = 'up_next' | 'callback' | 'in_progress' | 'completed';
+
+const CALLER_ID_STORAGE_KEY = 'renova_caller_id';
+
+function readSavedCallerId(): string {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(CALLER_ID_STORAGE_KEY) || '' : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveCallerIdPref(num: string): void {
+  try {
+    if (typeof window !== 'undefined' && num) {
+      window.localStorage.setItem(CALLER_ID_STORAGE_KEY, num);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function isWithinCallingHours(start = '08:00', end = '20:30'): boolean {
   const parse = (hhmm: string, fallback: number) => {
@@ -141,7 +162,7 @@ export function Dialer() {
   const [importOpen, setImportOpen] = useState(false);
 
   const [callerIds, setCallerIds] = useState<string[]>(['+1 (813) 555-0194']);
-  const [callerId, setCallerId] = useState('+1 (813) 555-0194');
+  const [callerId, setCallerId] = useState<string>(() => readSavedCallerId() || '+1 (813) 555-0194');
   const [voiceMode, setVoiceMode] = useState<'twilio_live' | 'browser_softphone'>('browser_softphone');
   const [aiStyle, setAiStyle] = useState<AiProviderStyle>('gemini_conversational');
 
@@ -169,9 +190,13 @@ export function Dialer() {
   const [seconds, setSeconds] = useState(0);
   const [saving, setSaving] = useState(false);
   const [noAnswerBusy, setNoAnswerBusy] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
 
   const ringTimeoutRef = useRef<number | null>(null);
   const timerRef = useRef<number | null>(null);
+  const statusPollRef = useRef<number | null>(null);
+  const countdownListRef = useRef<DialList | null>(null);
+  const dialNextRef = useRef<((targetList?: DialList) => Promise<void>) | null>(null);
   const activeCallIdRef = useRef<string | null>(null);
   const releaseRef = useRef<{ session: ActiveSession | null; phase: DialPhase }>({
     session: null,
@@ -188,6 +213,10 @@ export function Dialer() {
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
+    }
+    if (statusPollRef.current !== null) {
+      window.clearTimeout(statusPollRef.current);
+      statusPollRef.current = null;
     }
     softphoneAudio.stopRinging();
   }, []);
@@ -211,9 +240,16 @@ export function Dialer() {
           }
           if (nums.length > 0) {
             setCallerIds((prev) => Array.from(new Set([...nums, ...prev])));
-            setCallerId((prev) =>
-              nums.includes(prev) ? prev : verified.default || status.defaultCallerId || nums[0]
-            );
+            const savedPref = readSavedCallerId();
+            setCallerId((prev) => {
+              const next = nums.includes(savedPref)
+                ? savedPref
+                : nums.includes(prev)
+                  ? prev
+                  : verified.default || status.defaultCallerId || nums[0];
+              saveCallerIdPref(next);
+              return next;
+            });
           }
         }
       })
@@ -426,6 +462,8 @@ export function Dialer() {
   const startRingingSession = useCallback(
     (listToUse: DialList, contact: Contact, call: CallLog) => {
       clearTimers();
+      setCountdown(null);
+      countdownListRef.current = null;
       twilioVoiceClient.disconnect();
       setDispo(EMPTY_DISPO);
       setChecks(EMPTY_CHECKS);
@@ -517,18 +555,35 @@ export function Dialer() {
                     dialMode,
                   }).catch(() => undefined);
                 }
+                statusPollRef.current = window.setTimeout(() => {
+                  void twilioVoiceClient.fetchCallStatus(call.id).then((st) => {
+                    if (!st?.found || activeCallIdRef.current !== call.id) return;
+                    if (st.duration > 0) {
+                      setSeconds((prev) => Math.max(prev, st.duration));
+                    }
+                    if (st.status === 'no-answer' || st.status === 'failed') {
+                      setDispo((prev) => (prev.outcome ? prev : { ...prev, outcome: 'no_answer' }));
+                    } else if (st.status === 'busy') {
+                      setDispo((prev) => (prev.outcome ? prev : { ...prev, outcome: 'busy' }));
+                    }
+                  });
+                }, 1800);
               }
             },
             onError: (msg) => {
+              if (isFictionalUsNumber(contact.phone)) {
+                toast.warning(
+                  `${contact.phone} is a sample 555-01xx number and cannot connect on a live carrier. Import a real Excel/CSV list or dial a real number.`
+                );
+                return;
+              }
               toast.error(`Twilio Voice: ${msg}`);
             },
           })
           .catch((err) => {
             if (activeCallIdRef.current !== call.id) return;
             toast.warning(
-              err instanceof Error
-                ? `Twilio unavailable (${err.message}). Using Browser Softphone.`
-                : 'Twilio unavailable. Using Browser Softphone.'
+              `Twilio unavailable (${friendlyTwilioError(err)}). Using Browser Softphone.`
             );
             scheduleSimulatedAnswer();
           });
@@ -547,6 +602,9 @@ export function Dialer() {
         toast.error('Select a dialing list first.');
         return;
       }
+      setCountdown(null);
+      countdownListRef.current = null;
+      setPhase('connecting');
 
       try {
         const result = await claimNextContact(
@@ -562,8 +620,8 @@ export function Dialer() {
         }
         if (!result.contact || !result.call) {
           setSession(null);
-          setPhase('idle');
-          toast.info('No eligible pending contacts or due callbacks remaining in this list.');
+          setPhase('done');
+          toast.info('Queue complete — no eligible pending contacts or due callbacks remaining.');
           await Promise.all([loadWorkspaceData(listToUse.id), loadQueue(listToUse.id)]);
           return;
         }
@@ -578,16 +636,36 @@ export function Dialer() {
     [activeList, callerId, dncPhones, enforceDnc, loadQueue, loadWorkspaceData, profile, startRingingSession]
   );
 
+  dialNextRef.current = dialNext;
+
+  // 3-second auto-dial countdown timer between completed calls
+  useEffect(() => {
+    if (countdown === null) return;
+    if (countdown <= 0) {
+      const target = countdownListRef.current || undefined;
+      countdownListRef.current = null;
+      setCountdown(null);
+      void dialNextRef.current?.(target);
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setCountdown((prev) => (prev === null ? null : prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [countdown]);
+
   const handleDialSpecific = async (contact: Contact) => {
     if (!profile || !activeList) return;
     if (enforceDnc && isPhoneDnc(contact.phone)) {
       toast.error(`${contact.name || contact.phone} is suppressed by the DNC list.`);
       return;
     }
-    if (phase !== 'idle') {
+    if (phase !== 'idle' && phase !== 'done') {
       toast.info('Finish or end the active call before dialing another contact.');
       return;
     }
+    setCountdown(null);
+    countdownListRef.current = null;
     setDialingContactId(contact.id);
     try {
       const { contact: claimed, call } = await claimSpecificContact(
@@ -675,9 +753,12 @@ export function Dialer() {
       setSeconds(0);
       const freshLists = await loadWorkspaceData(targetId);
       const freshList = freshLists.find((l) => l.id === targetId);
-      if (autoAdvance && freshList) {
-        await dialNext(freshList);
+      const remaining = freshList ? freshList.pendingCount + freshList.callbackCount : 0;
+      if (autoAdvance && freshList && remaining > 0) {
+        countdownListRef.current = freshList;
+        setCountdown(3);
       } else {
+        setPhase(freshList && remaining === 0 ? 'done' : 'idle');
         void upsertAgentPresence(profile, { status: 'available' }).catch(() => undefined);
         await loadQueue(targetId);
       }
@@ -718,7 +799,7 @@ export function Dialer() {
         callStatus: 'completed',
       });
       toast.success(
-        `Voicemail drop sent to ${session.contact.name || session.contact.phone}.${autoAdvance ? ' Advancing queue…' : ''}`
+        `Voicemail drop sent to ${session.contact.name || session.contact.phone}.${autoAdvance ? ' Next call in 3s…' : ''}`
       );
       const targetId = session.list.id;
       setSession(null);
@@ -726,9 +807,12 @@ export function Dialer() {
       setSeconds(0);
       const freshLists = await loadWorkspaceData(targetId);
       const freshList = freshLists.find((l) => l.id === targetId);
-      if (autoAdvance && freshList) {
-        await dialNext(freshList);
+      const remaining = freshList ? freshList.pendingCount + freshList.callbackCount : 0;
+      if (autoAdvance && freshList && remaining > 0) {
+        countdownListRef.current = freshList;
+        setCountdown(3);
       } else {
+        setPhase(freshList && remaining === 0 ? 'done' : 'idle');
         void upsertAgentPresence(profile, { status: 'available' }).catch(() => undefined);
         await loadQueue(targetId);
       }
@@ -836,10 +920,13 @@ export function Dialer() {
       setSeconds(0);
       const freshLists = await loadWorkspaceData(targetId);
       const freshList = freshLists.find((l) => l.id === targetId);
+      const remaining = freshList ? freshList.pendingCount + freshList.callbackCount : 0;
 
-      if (advance && freshList) {
-        await dialNext(freshList);
+      if (advance && freshList && remaining > 0) {
+        countdownListRef.current = freshList;
+        setCountdown(3);
       } else {
+        setPhase(freshList && remaining === 0 ? 'done' : 'idle');
         void upsertAgentPresence(profile, { status: 'available' }).catch(() => undefined);
         await loadQueue(targetId);
       }
@@ -929,7 +1016,10 @@ export function Dialer() {
   };
 
   const handleSelectList = (nextId: string) => {
+    setCountdown(null);
+    countdownListRef.current = null;
     setListId(nextId);
+    if (phase === 'done') setPhase('idle');
     if (nextId) {
       setSearchParams({ listId: nextId }, { replace: true });
     } else {
@@ -939,10 +1029,12 @@ export function Dialer() {
 
   const handleQuickDialSubmit = async () => {
     if (!profile) return;
-    if (phase !== 'idle') {
+    if (phase !== 'idle' && phase !== 'done') {
       toast.info('Finish the current call before dialing a new number.');
       return;
     }
+    setCountdown(null);
+    countdownListRef.current = null;
     const digits = quickDialPhone.replace(/\D/g, '');
     if (digits.length < 7) {
       toast.error('Enter a valid phone number (at least 7 digits).');
@@ -1031,7 +1123,7 @@ export function Dialer() {
   };
 
   const queueRemaining = activeList ? activeList.pendingCount + activeList.callbackCount : 0;
-  const isDialing = phase === 'ringing' || phase === 'live';
+  const isDialing = phase === 'connecting' || phase === 'ringing' || phase === 'live';
 
   return (
     <div className="space-y-5">
@@ -1085,6 +1177,19 @@ export function Dialer() {
                 <Play size={15} />
                 Start {lineCount}-Line Dialing
               </button>
+            ) : phase === 'connecting' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  clearTimers();
+                  twilioVoiceClient.disconnect();
+                  setPhase('idle');
+                }}
+                className="btn-danger"
+              >
+                <Loader2 size={14} className="animate-spin" />
+                Cancel
+              </button>
             ) : phase === 'ringing' ? (
               <button
                 type="button"
@@ -1123,7 +1228,7 @@ export function Dialer() {
         </div>
       )}
 
-      {deepLinkContact && phase === 'idle' && (
+      {deepLinkContact && (phase === 'idle' || phase === 'done') && (
         <div className="rounded-xl border border-[#8BF000]/45 bg-[#8BF000]/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs space-y-0.5 min-w-0">
             <div className="font-bold text-[var(--text-primary)]">
@@ -1259,7 +1364,10 @@ export function Dialer() {
               className="field-input font-mono text-xs"
               disabled={isDialing}
               value={callerId}
-              onChange={(e) => setCallerId(e.target.value)}
+              onChange={(e) => {
+                setCallerId(e.target.value);
+                saveCallerIdPref(e.target.value);
+              }}
             >
               {callerIds.map((num) => (
                 <option key={num} value={num}>
@@ -1324,16 +1432,20 @@ export function Dialer() {
                   ? upNextContacts[idx]
                     ? `Up next: ${(upNextContacts[idx].name || upNextContacts[idx].phone).split(' ')[0]}`
                     : 'Ready'
-                  : isPrimary
-                    ? phase === 'live'
-                      ? held
-                        ? 'On Hold'
-                        : 'Connected'
-                      : phase === 'ringing'
-                        ? 'Ringing'
-                        : 'Wrap-up'
-                    : queuedPreview
-                      ? `${phase === 'ringing' ? 'AMD' : 'Queued'}: ${(queuedPreview.name || queuedPreview.phone).split(' ')[0]}`
+                  : phase === 'done'
+                    ? 'Queue complete'
+                    : isPrimary
+                      ? phase === 'connecting'
+                        ? 'Connecting…'
+                        : phase === 'live'
+                          ? held
+                            ? 'On Hold'
+                            : 'Connected'
+                          : phase === 'ringing'
+                            ? 'Ringing'
+                            : 'Wrap-up'
+                      : queuedPreview
+                        ? `${phase === 'ringing' ? 'AMD' : 'Queued'}: ${(queuedPreview.name || queuedPreview.phone).split(' ')[0]}`
                       : phase === 'ringing'
                         ? 'AMD Screening'
                         : 'Auto-parked';
@@ -1441,8 +1553,48 @@ export function Dialer() {
 
       {/* Main 12-column Dialer Grid */}
       <div className="grid lg:grid-cols-12 gap-5 items-start">
-        {/* Left 8 columns: Live Dock, Disposition, Queue Manager, Qualification Script */}
+        {/* Left 8 columns: Countdown Banner, Live Dock, Disposition, Queue Manager, Qualification Script */}
         <div className="lg:col-span-8 space-y-5">
+          {countdown !== null && (
+            <div className="rounded-xl border border-[#8BF000]/45 bg-[#8BF000]/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-sm font-semibold text-[var(--text-primary)]">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#8BF000] animate-pulse" />
+                <span>
+                  Dialing next contact in <span className="font-mono text-[#8BF000]">{countdown}</span>…
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCountdown(null);
+                    countdownListRef.current = null;
+                    if (profile) {
+                      void upsertAgentPresence(profile, { status: 'available' }).catch(() => undefined);
+                    }
+                  }}
+                  className="btn-secondary !py-1.5 !px-3 text-xs"
+                >
+                  <Pause size={13} />
+                  Pause
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = countdownListRef.current || undefined;
+                    countdownListRef.current = null;
+                    setCountdown(null);
+                    void dialNext(target);
+                  }}
+                  className="btn-primary !py-1.5 !px-3.5 text-xs"
+                >
+                  <Play size={13} />
+                  Dial now
+                </button>
+              </div>
+            </div>
+          )}
+
           <LiveDock
             phase={phase}
             contact={session?.contact || null}
@@ -1646,7 +1798,7 @@ export function Dialer() {
                   const dncBlocked = isPhoneDnc(c.phone);
                   const canDialNow =
                     (c.status === 'pending' || c.status === 'callback') &&
-                    phase === 'idle' &&
+                    (phase === 'idle' || phase === 'done') &&
                     !(enforceDnc && dncBlocked);
                   return (
                     <div
@@ -1700,7 +1852,7 @@ export function Dialer() {
                             title={
                               enforceDnc && dncBlocked
                                 ? 'Suppressed by DNC Guard'
-                                : phase !== 'idle'
+                                : phase !== 'idle' && phase !== 'done'
                                   ? 'Finish current call first'
                                   : 'Dial this contact immediately'
                             }

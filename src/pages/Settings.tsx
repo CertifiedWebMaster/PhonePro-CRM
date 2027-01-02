@@ -10,6 +10,8 @@ import {
   Wrench,
   ShieldCheck,
   Building2,
+  RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../lib/auth';
@@ -17,8 +19,10 @@ import { DEFAULT_COMPLIANCE, useWorkspace } from '../lib/workspace';
 import { ALL_TRADES, type TradeId } from '../lib/trades';
 import { fetchWorkspaceSettings, saveWorkspaceSettings } from '../lib/db';
 import { fetchTwilioStatus, type TwilioStatusResponse } from '../lib/ai';
+import { twilioVoiceClient } from '../lib/twilioVoice';
 import type { AiProviderStyle, ComplianceSettings, WorkspaceSetting } from '../types';
 import { PageHeader } from '../components/PageHeader';
+import { CallerVerify } from '../components/CallerVerify';
 
 const AI_OPTIONS: Array<{
   key: AiProviderStyle;
@@ -47,6 +51,7 @@ export function Settings() {
   const [companyName, setCompanyName] = useState('Renova Restoration & Roofing');
   const [newNumber, setNewNumber] = useState('');
   const [saving, setSaving] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
 
   useEffect(() => {
     if (profile?.role !== 'admin') return;
@@ -363,27 +368,54 @@ export function Settings() {
           )}
         </section>
 
-        {/* Voice Engine Status */}
+        {/* Voice Engine Status (PhonePro-Working Engine) */}
         <section className="surface-panel p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Phone size={17} className="text-[#8BF000]" />
               <h2 className="font-display text-lg font-bold text-[var(--text-primary)]">
                 Voice Calling Engine
               </h2>
             </div>
-            <span className="text-xs font-bold text-[#8BF000]">
-              {twilio?.configured ? 'Twilio Live' : 'Browser Softphone'}
+            <span
+              className={`text-xs font-bold ${
+                twilio?.connected
+                  ? 'text-[#8BF000]'
+                  : twilio?.hasCredentials
+                    ? 'text-amber-400'
+                    : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              {twilio?.connected
+                ? 'Twilio Live · Connected'
+                : twilio?.hasCredentials
+                  ? 'Setup Needed'
+                  : 'Browser Softphone'}
             </span>
           </div>
+
+          {twilio?.credDiagnostics &&
+            (!twilio.credDiagnostics.sid_valid_format ||
+              !twilio.credDiagnostics.token_valid_format) && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-200 leading-relaxed">
+                <AlertTriangle size={15} className="text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  {twilio.credDiagnostics.is_api_key
+                    ? "TWILIO_ACCOUNT_SID starts with 'SK' (an API key). Replace it with your 34-character 'AC' Account SID from Twilio Console."
+                    : twilio.credDiagnostics.likely_swapped
+                      ? 'TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN look swapped. Swap them in Secrets and reconnect.'
+                      : 'Check your TWILIO_ACCOUNT_SID (34 chars starting with AC) and TWILIO_AUTH_TOKEN (32 hex chars) in Secrets.'}
+                </span>
+              </div>
+            )}
 
           {twilio && (
             <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
               {[
                 ['Twilio Account SID', twilio.checks.accountSid],
                 ['Twilio Auth Token', twilio.checks.authToken],
-                ['Twilio API Key & Secret', twilio.checks.apiKey],
-                ['TwiML Voice App SID', twilio.checks.twimlApp],
+                ['Auto-Provisioned API Key', twilio.checks.apiKey],
+                ['Auto-Configured TwiML Voice App', twilio.checks.twimlApp],
                 ['Default Twilio Caller ID', twilio.checks.callerId],
               ].map(([label, ok]) => (
                 <div key={String(label)} className="flex items-center justify-between py-2.5 text-xs">
@@ -396,11 +428,66 @@ export function Settings() {
                     {label}
                   </span>
                   <span className={ok ? 'text-[#8BF000] font-semibold' : 'text-[var(--text-muted)]'}>
-                    {ok ? 'Configured' : 'Optional'}
+                    {ok ? 'Ready' : 'Auto / Optional'}
                   </span>
                 </div>
               ))}
             </div>
+          )}
+
+          {twilio?.hasCredentials && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="text-[11px] text-[var(--text-muted)] truncate max-w-[260px]">
+                Webhook: <span className="font-mono">{twilio.voiceWebhookUrl || '/api/twilio/voice'}</span>
+              </div>
+              <button
+                type="button"
+                disabled={reconnecting}
+                onClick={() => {
+                  setReconnecting(true);
+                  void twilioVoiceClient
+                    .setupTwilio()
+                    .then(async () => {
+                      const fresh = await fetchTwilioStatus();
+                      setTwilio(fresh);
+                      toast.success('Twilio browser calling is connected and webhook synced.');
+                    })
+                    .catch((err) => {
+                      toast.error(
+                        err instanceof Error ? err.message : 'Unable to connect Twilio.'
+                      );
+                    })
+                    .finally(() => setReconnecting(false));
+                }}
+                className="btn-primary !py-1.5 !px-3 text-xs"
+              >
+                {reconnecting ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <RefreshCw size={13} />
+                )}
+                {twilio.connected ? 'Reconnect Twilio' : 'Connect Twilio'}
+              </button>
+            </div>
+          )}
+
+          {twilio?.hasCredentials && (
+            <CallerVerify
+              onRefresh={(verifiedNum) => {
+                void twilioVoiceClient.fetchCallerIds(true).then((res) => {
+                  if (settings && res.numbers.length > 0) {
+                    const merged = Array.from(
+                      new Set([...settings.callerIds, ...res.numbers.map((n) => n.number)])
+                    );
+                    void persist({
+                      ...settings,
+                      callerIds: merged,
+                      defaultCallerId: verifiedNum || settings.defaultCallerId,
+                    });
+                  }
+                });
+              }}
+            />
           )}
         </section>
       </div>
